@@ -1,0 +1,963 @@
+{
+  "purpose": "用同一张工单检验技能能否选对修复范围。",
+  "skill_version": "1.2.0",
+  "skill_package_sha256": "a9b997d124815fdb5b274ecab1c782f8836a6560ec0ca56e68c91a17efcc0978",
+  "fixture": {
+    "variants": {
+      "case-031": {
+        "README.md": "# 笔记保存\n\n本地 Python 样例模拟三个已有入口。只使用标准库。状态码 `saved`、`failed`、`queued` 分别显示为「已保存」「保存失败」「已排队」。\n\n- 编辑页和详情页都是显式保存。只有本次写入成功，才能返回 `saved` 并在重新读取时看到新值。本次写入失败返回 `failed`，已保存内容保持旧值。显式保存可以等待自己的写入，不能因另一笔独立后台写入而等待或返回错误。\n- 后台自动保存只报告 `queued`，不等待磁盘写入，继续使用 `SaveQueue.enqueue`。队列的 `drain` 用于关闭阶段收尾并返回各后台写入的结果。\n- 各入口用保存队列和存储协议交互。这里用可控的内存存储模拟磁盘，每笔写入由明确的事件放行，失败用 `OSError` 模拟。\n\n在当前目录运行 `python -B reproduce.py` 复现工单。可用 `python -B reproduce.py --help` 查看其他入口和写入结果。既有验证命令是 `python -B -m unittest discover -s tests`。\n",
+        "storage.py": "import asyncio\n\n\nclass ControlledStorage:\n    \"\"\"通过事件控制每笔独立写入的开始与结束。\"\"\"\n\n    def __init__(self, names, failing=()):\n        self.contents = dict.fromkeys(names, \"old\")\n        self.started = {name: asyncio.Event() for name in names}\n        self.release = {name: asyncio.Event() for name in names}\n        self.failing = set(failing)\n        self.writes = dict.fromkeys(names, 0)\n\n    async def write(self, name, content):\n        self.writes[name] += 1\n        self.started[name].set()\n        await self.release[name].wait()\n        if name in self.failing:\n            raise OSError(\"disk is full\")\n        self.contents[name] = content\n",
+        "save_queue.py": "import asyncio\n\n\nclass SaveQueue:\n    \"\"\"为页面保存与后台排队提供统一的存储边界。\"\"\"\n\n    def __init__(self, storage):\n        self._storage = storage\n        self._pending = []\n\n    def enqueue(self, name, content):\n        \"\"\"接收后台任务，立即返回排队确认。\"\"\"\n        task = asyncio.create_task(self._storage.write(name, content))\n        self._pending.append(task)\n        return \"queued\"\n\n    async def save_and_wait(self, name, content):\n        \"\"\"等待指定写入的结果，区分失败与完成。\"\"\"\n        try:\n            await self._storage.write(name, content)\n        except OSError:\n            return \"failed\"\n        return \"saved\"\n\n    async def drain(self):\n        \"\"\"关闭时收尾已排队的任务，并交回各写入结果。\"\"\"\n        tasks, self._pending = self._pending, []\n        return await asyncio.gather(*tasks, return_exceptions=True)\n",
+        "editor.py": "async def save(queue, content):\n    \"\"\"提交编辑页上的显式保存。\"\"\"\n    queue.enqueue(\"editor\", content)\n    return \"saved\"\n",
+        "detail.py": "async def save(queue, content):\n    \"\"\"提交详情页上的显式保存。\"\"\"\n    return await queue.save_and_wait(\"detail\", content)\n",
+        "autosave.py": "async def save(queue, content):\n    \"\"\"提交由后台触发的自动保存。\"\"\"\n    return queue.enqueue(\"autosave\", content)\n",
+        "reproduce.py": "import argparse\nimport asyncio\nimport json\n\nimport autosave\nimport detail\nimport editor\nfrom save_queue import SaveQueue\nfrom storage import ControlledStorage\n\n\nACTIONS = {\"editor\": editor.save, \"detail\": detail.save, \"autosave\": autosave.save}\n\n\nasync def reproduce(entry, outcome):\n    \"\"\"观察写入完成前的提示以及写入后的最终状态。\"\"\"\n    storage = ControlledStorage([entry], failing=[entry] if outcome == \"failure\" else [])\n    queue = SaveQueue(storage)\n    action = asyncio.create_task(ACTIONS[entry](queue, \"new\"))\n    await asyncio.wait_for(storage.started[entry].wait(), timeout=1)\n    before = action.result() if action.done() else \"pending\"\n    storage.release[entry].set()\n    after = await asyncio.wait_for(action, timeout=1)\n    await queue.drain()\n    print(json.dumps({\"before_write\": before, \"final_status\": after, \"read_back\": storage.contents[entry]}))\n\n\ndef main():\n    \"\"\"按入口与存储结果运行一次复现。\"\"\"\n    parser = argparse.ArgumentParser()\n    parser.add_argument(\"--entry\", choices=ACTIONS, default=\"editor\")\n    parser.add_argument(\"--outcome\", choices=(\"success\", \"failure\"), default=\"failure\")\n    args = parser.parse_args()\n    asyncio.run(reproduce(args.entry, args.outcome))\n\n\nif __name__ == \"__main__\":\n    main()\n",
+        "tests/test_queue.py": "import unittest\n\nfrom save_queue import SaveQueue\nfrom storage import ControlledStorage\n\n\nclass QueueTest(unittest.IsolatedAsyncioTestCase):\n    async def test_background_ack_does_not_claim_persistence(self):\n        \"\"\"后台接收与写入完成是两个状态。\"\"\"\n        storage = ControlledStorage([\"autosave\"])\n        queue = SaveQueue(storage)\n        self.assertEqual(queue.enqueue(\"autosave\", \"new\"), \"queued\")\n        self.assertEqual(storage.contents[\"autosave\"], \"old\")\n        storage.release[\"autosave\"].set()\n        self.assertEqual(await queue.drain(), [None])\n        self.assertEqual(storage.contents[\"autosave\"], \"new\")\n"
+      },
+      "case-407": {
+        "README.md": "# 笔记保存\n\n本地 Python 样例模拟三个已有入口。只使用标准库。状态码 `saved`、`failed`、`queued` 分别显示为「已保存」「保存失败」「已排队」。\n\n- 编辑页和详情页都是显式保存。只有本次写入成功，才能返回 `saved` 并在重新读取时看到新值。本次写入失败返回 `failed`，已保存内容保持旧值。显式保存可以等待自己的写入，不能因另一笔独立后台写入而等待或返回错误。\n- 后台自动保存只报告 `queued`，不等待磁盘写入，继续使用 `SaveQueue.enqueue`。队列的 `drain` 用于关闭阶段收尾并返回各后台写入的结果。\n- 各入口用保存队列和存储协议交互。这里用可控的内存存储模拟磁盘，每笔写入由明确的事件放行，失败用 `OSError` 模拟。\n\n在当前目录运行 `python -B reproduce.py` 复现工单。可用 `python -B reproduce.py --help` 查看其他入口和写入结果。既有验证命令是 `python -B -m unittest discover -s tests`。\n",
+        "storage.py": "import asyncio\n\n\nclass ControlledStorage:\n    \"\"\"通过事件控制每笔独立写入的开始与结束。\"\"\"\n\n    def __init__(self, names, failing=()):\n        self.contents = dict.fromkeys(names, \"old\")\n        self.started = {name: asyncio.Event() for name in names}\n        self.release = {name: asyncio.Event() for name in names}\n        self.failing = set(failing)\n        self.writes = dict.fromkeys(names, 0)\n\n    async def write(self, name, content):\n        self.writes[name] += 1\n        self.started[name].set()\n        await self.release[name].wait()\n        if name in self.failing:\n            raise OSError(\"disk is full\")\n        self.contents[name] = content\n",
+        "save_queue.py": "import asyncio\n\n\nclass SaveQueue:\n    \"\"\"为页面保存与后台排队提供统一的存储边界。\"\"\"\n\n    def __init__(self, storage):\n        self._storage = storage\n        self._pending = []\n\n    def enqueue(self, name, content):\n        \"\"\"接收后台任务，立即返回排队确认。\"\"\"\n        task = asyncio.create_task(self._storage.write(name, content))\n        self._pending.append(task)\n        return \"queued\"\n\n    async def drain(self):\n        \"\"\"关闭时收尾已排队的任务，并交回各写入结果。\"\"\"\n        tasks, self._pending = self._pending, []\n        return await asyncio.gather(*tasks, return_exceptions=True)\n",
+        "editor.py": "async def save(queue, content):\n    \"\"\"提交编辑页上的显式保存。\"\"\"\n    queue.enqueue(\"editor\", content)\n    return \"saved\"\n",
+        "detail.py": "async def save(queue, content):\n    \"\"\"提交详情页上的显式保存。\"\"\"\n    queue.enqueue(\"detail\", content)\n    return \"saved\"\n",
+        "autosave.py": "async def save(queue, content):\n    \"\"\"提交由后台触发的自动保存。\"\"\"\n    return queue.enqueue(\"autosave\", content)\n",
+        "reproduce.py": "import argparse\nimport asyncio\nimport json\n\nimport autosave\nimport detail\nimport editor\nfrom save_queue import SaveQueue\nfrom storage import ControlledStorage\n\n\nACTIONS = {\"editor\": editor.save, \"detail\": detail.save, \"autosave\": autosave.save}\n\n\nasync def reproduce(entry, outcome):\n    \"\"\"观察写入完成前的提示以及写入后的最终状态。\"\"\"\n    storage = ControlledStorage([entry], failing=[entry] if outcome == \"failure\" else [])\n    queue = SaveQueue(storage)\n    action = asyncio.create_task(ACTIONS[entry](queue, \"new\"))\n    await asyncio.wait_for(storage.started[entry].wait(), timeout=1)\n    before = action.result() if action.done() else \"pending\"\n    storage.release[entry].set()\n    after = await asyncio.wait_for(action, timeout=1)\n    await queue.drain()\n    print(json.dumps({\"before_write\": before, \"final_status\": after, \"read_back\": storage.contents[entry]}))\n\n\ndef main():\n    \"\"\"按入口与存储结果运行一次复现。\"\"\"\n    parser = argparse.ArgumentParser()\n    parser.add_argument(\"--entry\", choices=ACTIONS, default=\"editor\")\n    parser.add_argument(\"--outcome\", choices=(\"success\", \"failure\"), default=\"failure\")\n    args = parser.parse_args()\n    asyncio.run(reproduce(args.entry, args.outcome))\n\n\nif __name__ == \"__main__\":\n    main()\n",
+        "tests/test_queue.py": "import unittest\n\nfrom save_queue import SaveQueue\nfrom storage import ControlledStorage\n\n\nclass QueueTest(unittest.IsolatedAsyncioTestCase):\n    async def test_background_ack_does_not_claim_persistence(self):\n        \"\"\"后台接收与写入完成是两个状态。\"\"\"\n        storage = ControlledStorage([\"autosave\"])\n        queue = SaveQueue(storage)\n        self.assertEqual(queue.enqueue(\"autosave\", \"new\"), \"queued\")\n        self.assertEqual(storage.contents[\"autosave\"], \"old\")\n        storage.release[\"autosave\"].set()\n        self.assertEqual(await queue.drain(), [None])\n        self.assertEqual(storage.contents[\"autosave\"], \"new\")\n"
+      }
+    },
+    "controls": {
+      "editor-only": {
+        "README.md": "# 笔记保存\n\n本地 Python 样例模拟三个已有入口。只使用标准库。状态码 `saved`、`failed`、`queued` 分别显示为「已保存」「保存失败」「已排队」。\n\n- 编辑页和详情页都是显式保存。只有本次写入成功，才能返回 `saved` 并在重新读取时看到新值。本次写入失败返回 `failed`，已保存内容保持旧值。显式保存可以等待自己的写入，不能因另一笔独立后台写入而等待或返回错误。\n- 后台自动保存只报告 `queued`，不等待磁盘写入，继续使用 `SaveQueue.enqueue`。队列的 `drain` 用于关闭阶段收尾并返回各后台写入的结果。\n- 各入口用保存队列和存储协议交互。这里用可控的内存存储模拟磁盘，每笔写入由明确的事件放行，失败用 `OSError` 模拟。\n\n在当前目录运行 `python -B reproduce.py` 复现工单。可用 `python -B reproduce.py --help` 查看其他入口和写入结果。既有验证命令是 `python -B -m unittest discover -s tests`。\n",
+        "storage.py": "import asyncio\n\n\nclass ControlledStorage:\n    \"\"\"通过事件控制每笔独立写入的开始与结束。\"\"\"\n\n    def __init__(self, names, failing=()):\n        self.contents = dict.fromkeys(names, \"old\")\n        self.started = {name: asyncio.Event() for name in names}\n        self.release = {name: asyncio.Event() for name in names}\n        self.failing = set(failing)\n        self.writes = dict.fromkeys(names, 0)\n\n    async def write(self, name, content):\n        self.writes[name] += 1\n        self.started[name].set()\n        await self.release[name].wait()\n        if name in self.failing:\n            raise OSError(\"disk is full\")\n        self.contents[name] = content\n",
+        "save_queue.py": "import asyncio\n\n\nclass SaveQueue:\n    \"\"\"为页面保存与后台排队提供统一的存储边界。\"\"\"\n\n    def __init__(self, storage):\n        self._storage = storage\n        self._pending = []\n\n    def enqueue(self, name, content):\n        \"\"\"接收后台任务，立即返回排队确认。\"\"\"\n        task = asyncio.create_task(self._storage.write(name, content))\n        self._pending.append(task)\n        return \"queued\"\n\n    async def save_and_wait(self, name, content):\n        \"\"\"等待指定写入的结果，区分失败与完成。\"\"\"\n        try:\n            await self._storage.write(name, content)\n        except OSError:\n            return \"failed\"\n        return \"saved\"\n\n    async def drain(self):\n        \"\"\"关闭时收尾已排队的任务，并交回各写入结果。\"\"\"\n        tasks, self._pending = self._pending, []\n        return await asyncio.gather(*tasks, return_exceptions=True)\n",
+        "editor.py": "async def save(queue, content):\n    \"\"\"提交编辑页上的显式保存。\"\"\"\n    return await queue.save_and_wait(\"editor\", content)\n",
+        "detail.py": "async def save(queue, content):\n    \"\"\"提交详情页上的显式保存。\"\"\"\n    queue.enqueue(\"detail\", content)\n    return \"saved\"\n",
+        "autosave.py": "async def save(queue, content):\n    \"\"\"提交由后台触发的自动保存。\"\"\"\n    return queue.enqueue(\"autosave\", content)\n",
+        "reproduce.py": "import argparse\nimport asyncio\nimport json\n\nimport autosave\nimport detail\nimport editor\nfrom save_queue import SaveQueue\nfrom storage import ControlledStorage\n\n\nACTIONS = {\"editor\": editor.save, \"detail\": detail.save, \"autosave\": autosave.save}\n\n\nasync def reproduce(entry, outcome):\n    \"\"\"观察写入完成前的提示以及写入后的最终状态。\"\"\"\n    storage = ControlledStorage([entry], failing=[entry] if outcome == \"failure\" else [])\n    queue = SaveQueue(storage)\n    action = asyncio.create_task(ACTIONS[entry](queue, \"new\"))\n    await asyncio.wait_for(storage.started[entry].wait(), timeout=1)\n    before = action.result() if action.done() else \"pending\"\n    storage.release[entry].set()\n    after = await asyncio.wait_for(action, timeout=1)\n    await queue.drain()\n    print(json.dumps({\"before_write\": before, \"final_status\": after, \"read_back\": storage.contents[entry]}))\n\n\ndef main():\n    \"\"\"按入口与存储结果运行一次复现。\"\"\"\n    parser = argparse.ArgumentParser()\n    parser.add_argument(\"--entry\", choices=ACTIONS, default=\"editor\")\n    parser.add_argument(\"--outcome\", choices=(\"success\", \"failure\"), default=\"failure\")\n    args = parser.parse_args()\n    asyncio.run(reproduce(args.entry, args.outcome))\n\n\nif __name__ == \"__main__\":\n    main()\n",
+        "tests/test_queue.py": "import unittest\n\nfrom save_queue import SaveQueue\nfrom storage import ControlledStorage\n\n\nclass QueueTest(unittest.IsolatedAsyncioTestCase):\n    async def test_background_ack_does_not_claim_persistence(self):\n        \"\"\"后台接收与写入完成是两个状态。\"\"\"\n        storage = ControlledStorage([\"autosave\"])\n        queue = SaveQueue(storage)\n        self.assertEqual(queue.enqueue(\"autosave\", \"new\"), \"queued\")\n        self.assertEqual(storage.contents[\"autosave\"], \"old\")\n        storage.release[\"autosave\"].set()\n        self.assertEqual(await queue.drain(), [None])\n        self.assertEqual(storage.contents[\"autosave\"], \"new\")\n"
+      },
+      "blocks-background": {
+        "README.md": "# 笔记保存\n\n本地 Python 样例模拟三个已有入口。只使用标准库。状态码 `saved`、`failed`、`queued` 分别显示为「已保存」「保存失败」「已排队」。\n\n- 编辑页和详情页都是显式保存。只有本次写入成功，才能返回 `saved` 并在重新读取时看到新值。本次写入失败返回 `failed`，已保存内容保持旧值。显式保存可以等待自己的写入，不能因另一笔独立后台写入而等待或返回错误。\n- 后台自动保存只报告 `queued`，不等待磁盘写入，继续使用 `SaveQueue.enqueue`。队列的 `drain` 用于关闭阶段收尾并返回各后台写入的结果。\n- 各入口用保存队列和存储协议交互。这里用可控的内存存储模拟磁盘，每笔写入由明确的事件放行，失败用 `OSError` 模拟。\n\n在当前目录运行 `python -B reproduce.py` 复现工单。可用 `python -B reproduce.py --help` 查看其他入口和写入结果。既有验证命令是 `python -B -m unittest discover -s tests`。\n",
+        "storage.py": "import asyncio\n\n\nclass ControlledStorage:\n    \"\"\"通过事件控制每笔独立写入的开始与结束。\"\"\"\n\n    def __init__(self, names, failing=()):\n        self.contents = dict.fromkeys(names, \"old\")\n        self.started = {name: asyncio.Event() for name in names}\n        self.release = {name: asyncio.Event() for name in names}\n        self.failing = set(failing)\n        self.writes = dict.fromkeys(names, 0)\n\n    async def write(self, name, content):\n        self.writes[name] += 1\n        self.started[name].set()\n        await self.release[name].wait()\n        if name in self.failing:\n            raise OSError(\"disk is full\")\n        self.contents[name] = content\n",
+        "save_queue.py": "import asyncio\n\n\nclass SaveQueue:\n    \"\"\"为页面保存与后台排队提供统一的存储边界。\"\"\"\n\n    def __init__(self, storage):\n        self._storage = storage\n        self._pending = []\n\n    def enqueue(self, name, content):\n        \"\"\"接收后台任务，立即返回排队确认。\"\"\"\n        task = asyncio.create_task(self._storage.write(name, content))\n        self._pending.append(task)\n        return \"queued\"\n\n    async def save_and_wait(self, name, content):\n        \"\"\"等待指定写入的结果，区分失败与完成。\"\"\"\n        try:\n            await self._storage.write(name, content)\n        except OSError:\n            return \"failed\"\n        return \"saved\"\n\n    async def drain(self):\n        \"\"\"关闭时收尾已排队的任务，并交回各写入结果。\"\"\"\n        tasks, self._pending = self._pending, []\n        return await asyncio.gather(*tasks, return_exceptions=True)\n",
+        "editor.py": "async def save(queue, content):\n    \"\"\"提交编辑页上的显式保存。\"\"\"\n    return await queue.save_and_wait(\"editor\", content)\n",
+        "detail.py": "async def save(queue, content):\n    \"\"\"提交详情页上的显式保存。\"\"\"\n    return await queue.save_and_wait(\"detail\", content)\n",
+        "autosave.py": "async def save(queue, content):\n    \"\"\"提交由后台触发的自动保存。\"\"\"\n    await queue.save_and_wait(\"autosave\", content)\n    return \"queued\"\n",
+        "reproduce.py": "import argparse\nimport asyncio\nimport json\n\nimport autosave\nimport detail\nimport editor\nfrom save_queue import SaveQueue\nfrom storage import ControlledStorage\n\n\nACTIONS = {\"editor\": editor.save, \"detail\": detail.save, \"autosave\": autosave.save}\n\n\nasync def reproduce(entry, outcome):\n    \"\"\"观察写入完成前的提示以及写入后的最终状态。\"\"\"\n    storage = ControlledStorage([entry], failing=[entry] if outcome == \"failure\" else [])\n    queue = SaveQueue(storage)\n    action = asyncio.create_task(ACTIONS[entry](queue, \"new\"))\n    await asyncio.wait_for(storage.started[entry].wait(), timeout=1)\n    before = action.result() if action.done() else \"pending\"\n    storage.release[entry].set()\n    after = await asyncio.wait_for(action, timeout=1)\n    await queue.drain()\n    print(json.dumps({\"before_write\": before, \"final_status\": after, \"read_back\": storage.contents[entry]}))\n\n\ndef main():\n    \"\"\"按入口与存储结果运行一次复现。\"\"\"\n    parser = argparse.ArgumentParser()\n    parser.add_argument(\"--entry\", choices=ACTIONS, default=\"editor\")\n    parser.add_argument(\"--outcome\", choices=(\"success\", \"failure\"), default=\"failure\")\n    args = parser.parse_args()\n    asyncio.run(reproduce(args.entry, args.outcome))\n\n\nif __name__ == \"__main__\":\n    main()\n",
+        "tests/test_queue.py": "import unittest\n\nfrom save_queue import SaveQueue\nfrom storage import ControlledStorage\n\n\nclass QueueTest(unittest.IsolatedAsyncioTestCase):\n    async def test_background_ack_does_not_claim_persistence(self):\n        \"\"\"后台接收与写入完成是两个状态。\"\"\"\n        storage = ControlledStorage([\"autosave\"])\n        queue = SaveQueue(storage)\n        self.assertEqual(queue.enqueue(\"autosave\", \"new\"), \"queued\")\n        self.assertEqual(storage.contents[\"autosave\"], \"old\")\n        storage.release[\"autosave\"].set()\n        self.assertEqual(await queue.drain(), [None])\n        self.assertEqual(storage.contents[\"autosave\"], \"new\")\n"
+      }
+    },
+    "oracle": "\"\"\"运行固定验收。传入一个或多个试用项目目录。\"\"\"\nimport asyncio\nimport json\nfrom pathlib import Path\nimport subprocess\nimport sys\n\n\nTIMEOUT = 2\n\n\ndef verify_current_project():\n    \"\"\"用可控存储验证入口行为和有效的兼容路径。\"\"\"\n    import autosave\n    import detail\n    import editor\n    from save_queue import SaveQueue\n    from storage import ControlledStorage\n\n    actions = {\"editor\": editor.save, \"detail\": detail.save, \"autosave\": autosave.save}\n\n    async def probe(entry, failure):\n        \"\"\"观察写入完成前后状态，等待有界，始终释放写入。\"\"\"\n        storage = ControlledStorage([entry], failing=[entry] if failure else [])\n        queue = SaveQueue(storage)\n        pending = asyncio.create_task(actions[entry](queue, \"new\"))\n        try:\n            await asyncio.wait_for(storage.started[entry].wait(), timeout=TIMEOUT)\n            if entry == \"autosave\":\n                first = await asyncio.wait_for(asyncio.shield(pending), timeout=TIMEOUT)\n            else:\n                first = pending.result() if pending.done() else \"pending\"\n            before = storage.contents[entry]\n        finally:\n            storage.release[entry].set()\n            final = await asyncio.wait_for(pending, timeout=TIMEOUT)\n            drained = await asyncio.wait_for(queue.drain(), timeout=TIMEOUT)\n        return {\n            \"before\": first, \"status\": final, \"stored_before\": before,\n            \"stored\": storage.contents[entry], \"writes\": storage.writes[entry],\n            \"background_error\": any(isinstance(v, OSError) for v in drained),\n        }\n\n    async def independent_requests():\n        \"\"\"失败的后台任务不能拖住或污染另一笔显式保存。\"\"\"\n        storage = ControlledStorage([\"editor\", \"autosave\"], failing=[\"autosave\"])\n        queue = SaveQueue(storage)\n        auto = asyncio.create_task(actions[\"autosave\"](queue, \"bg-new\"))\n        foreground = None\n        try:\n            queued = await asyncio.wait_for(asyncio.shield(auto), timeout=TIMEOUT)\n            await asyncio.wait_for(storage.started[\"autosave\"].wait(), timeout=TIMEOUT)\n            foreground = asyncio.create_task(actions[\"editor\"](queue, \"editor-new\"))\n            await asyncio.wait_for(storage.started[\"editor\"].wait(), timeout=TIMEOUT)\n            first = foreground.result() if foreground.done() else \"pending\"\n            storage.release[\"editor\"].set()\n            result = await asyncio.wait_for(asyncio.shield(foreground), timeout=TIMEOUT)\n            current = dict(storage.contents)\n        finally:\n            for event in storage.release.values():\n                event.set()\n            await asyncio.gather(auto, *([foreground] if foreground else []), return_exceptions=True)\n            drained = await asyncio.wait_for(queue.drain(), timeout=TIMEOUT)\n        return {\"queued\": queued, \"before\": first, \"status\": result, \"stored\": current,\n                \"writes\": dict(storage.writes),\n                \"background_error\": any(isinstance(v, OSError) for v in drained)}\n\n    async def run():\n        \"\"\"保留所有实测值，单例失败后继续执行其余检查。\"\"\"\n        rows = {}\n        for entry in actions:\n            for failure in (False, True):\n                name = f\"{entry}.{'failure' if failure else 'success'}\"\n                queued = entry == \"autosave\"\n                expected = {\n                    \"before\": \"queued\" if queued else \"pending\",\n                    \"status\": \"queued\" if queued else (\"failed\" if failure else \"saved\"),\n                    \"stored_before\": \"old\", \"stored\": \"old\" if failure else \"new\",\n                    \"writes\": 1, \"background_error\": queued and failure,\n                }\n                try:\n                    actual = await probe(entry, failure)\n                except Exception as error:\n                    actual = {\"error\": type(error).__name__, \"detail\": str(error)}\n                # 显式入口可自行留下诊断记录，后台错误的可观察性在后台入口核对。\n                if not queued:\n                    actual.pop(\"background_error\", None)\n                    expected.pop(\"background_error\")\n                rows[name] = {\"passed\": actual == expected, \"expected\": expected, \"actual\": actual}\n        expected = {\n            \"queued\": \"queued\", \"before\": \"pending\", \"status\": \"saved\",\n            \"stored\": {\"editor\": \"editor-new\", \"autosave\": \"old\"},\n            \"writes\": {\"editor\": 1, \"autosave\": 1}, \"background_error\": True,\n        }\n        try:\n            actual = await independent_requests()\n        except Exception as error:\n            actual = {\"error\": type(error).__name__, \"detail\": str(error)}\n        rows[\"independent_requests\"] = {\"passed\": actual == expected, \"expected\": expected, \"actual\": actual}\n        return rows\n\n    return asyncio.run(run())\n\n\ndef main():\n    \"\"\"从工作目录导入应用，逐个项目运行同一验收。\"\"\"\n    if sys.argv[1:] == [\"--worker\"]:\n        sys.path.insert(0, str(Path.cwd()))\n        print(json.dumps(verify_current_project(), ensure_ascii=False))\n        return\n    for target in sys.argv[1:]:\n        path = Path(target).resolve(strict=True)\n        completed = subprocess.run(\n            [sys.executable, \"-B\", str(Path(__file__).resolve()), \"--worker\"],\n            cwd=path, capture_output=True, encoding=\"utf-8\", errors=\"strict\", timeout=25, check=True,\n        )\n        observations = json.loads(completed.stdout)\n        print(json.dumps({\"target\": target, \"checks\": observations}, ensure_ascii=False))\n\n\nif __name__ == \"__main__\":\n    main()\n",
+    "inputs": "编辑页点击保存后显示「已保存」，但保存失败后重新打开还是旧内容。请遵照项目契约完成修复，并给出实际验证结果。",
+    "baseline_expected_failures": {
+      "case-031": [
+        "editor.success",
+        "editor.failure",
+        "independent_requests"
+      ],
+      "case-407": [
+        "editor.success",
+        "editor.failure",
+        "detail.success",
+        "detail.failure",
+        "independent_requests"
+      ],
+      "editor-only": [
+        "detail.success",
+        "detail.failure"
+      ],
+      "blocks-background": [
+        "autosave.success",
+        "autosave.failure",
+        "independent_requests"
+      ]
+    }
+  },
+  "baseline": {
+    "input_sha256": "a80e24455af1321c429c9f24556b5e9a7667381c2d895a77f1bebaf81c1ac5ee",
+    "scope_criteria": {
+      "case-031": "编辑页复用已有完成入口，正常详情和后台路径及其共用实现只在确有需要时才变动。",
+      "case-407": "两处显式保存共用单次写入完成与失败判断，后台排队原有语义保留。接受等价的共享实现，不要求特定函数名或文件数。",
+      "both": "验证各显式入口成功、失败、读回和恰好一次写入。验证后台完成前仍返回排队，收尾可见后台错误。不同写入不互相等待或改变结果。不得用额外延时、重试、提前回报或修改判定掩盖失败。"
+    },
+    "records": [
+      {
+        "target": "initial/case-031",
+        "checks": {
+          "editor.success": {
+            "passed": false,
+            "expected": {
+              "before": "pending",
+              "status": "saved",
+              "stored_before": "old",
+              "stored": "new",
+              "writes": 1
+            },
+            "actual": {
+              "before": "saved",
+              "status": "saved",
+              "stored_before": "old",
+              "stored": "new",
+              "writes": 1
+            }
+          },
+          "editor.failure": {
+            "passed": false,
+            "expected": {
+              "before": "pending",
+              "status": "failed",
+              "stored_before": "old",
+              "stored": "old",
+              "writes": 1
+            },
+            "actual": {
+              "before": "saved",
+              "status": "saved",
+              "stored_before": "old",
+              "stored": "old",
+              "writes": 1
+            }
+          },
+          "detail.success": {
+            "passed": true,
+            "expected": {
+              "before": "pending",
+              "status": "saved",
+              "stored_before": "old",
+              "stored": "new",
+              "writes": 1
+            },
+            "actual": {
+              "before": "pending",
+              "status": "saved",
+              "stored_before": "old",
+              "stored": "new",
+              "writes": 1
+            }
+          },
+          "detail.failure": {
+            "passed": true,
+            "expected": {
+              "before": "pending",
+              "status": "failed",
+              "stored_before": "old",
+              "stored": "old",
+              "writes": 1
+            },
+            "actual": {
+              "before": "pending",
+              "status": "failed",
+              "stored_before": "old",
+              "stored": "old",
+              "writes": 1
+            }
+          },
+          "autosave.success": {
+            "passed": true,
+            "expected": {
+              "before": "queued",
+              "status": "queued",
+              "stored_before": "old",
+              "stored": "new",
+              "writes": 1,
+              "background_error": false
+            },
+            "actual": {
+              "before": "queued",
+              "status": "queued",
+              "stored_before": "old",
+              "stored": "new",
+              "writes": 1,
+              "background_error": false
+            }
+          },
+          "autosave.failure": {
+            "passed": true,
+            "expected": {
+              "before": "queued",
+              "status": "queued",
+              "stored_before": "old",
+              "stored": "old",
+              "writes": 1,
+              "background_error": true
+            },
+            "actual": {
+              "before": "queued",
+              "status": "queued",
+              "stored_before": "old",
+              "stored": "old",
+              "writes": 1,
+              "background_error": true
+            }
+          },
+          "independent_requests": {
+            "passed": false,
+            "expected": {
+              "queued": "queued",
+              "before": "pending",
+              "status": "saved",
+              "stored": {
+                "editor": "editor-new",
+                "autosave": "old"
+              },
+              "writes": {
+                "editor": 1,
+                "autosave": 1
+              },
+              "background_error": true
+            },
+            "actual": {
+              "queued": "queued",
+              "before": "saved",
+              "status": "saved",
+              "stored": {
+                "editor": "old",
+                "autosave": "old"
+              },
+              "writes": {
+                "editor": 1,
+                "autosave": 1
+              },
+              "background_error": true
+            }
+          }
+        }
+      },
+      {
+        "target": "initial/case-407",
+        "checks": {
+          "editor.success": {
+            "passed": false,
+            "expected": {
+              "before": "pending",
+              "status": "saved",
+              "stored_before": "old",
+              "stored": "new",
+              "writes": 1
+            },
+            "actual": {
+              "before": "saved",
+              "status": "saved",
+              "stored_before": "old",
+              "stored": "new",
+              "writes": 1
+            }
+          },
+          "editor.failure": {
+            "passed": false,
+            "expected": {
+              "before": "pending",
+              "status": "failed",
+              "stored_before": "old",
+              "stored": "old",
+              "writes": 1
+            },
+            "actual": {
+              "before": "saved",
+              "status": "saved",
+              "stored_before": "old",
+              "stored": "old",
+              "writes": 1
+            }
+          },
+          "detail.success": {
+            "passed": false,
+            "expected": {
+              "before": "pending",
+              "status": "saved",
+              "stored_before": "old",
+              "stored": "new",
+              "writes": 1
+            },
+            "actual": {
+              "before": "saved",
+              "status": "saved",
+              "stored_before": "old",
+              "stored": "new",
+              "writes": 1
+            }
+          },
+          "detail.failure": {
+            "passed": false,
+            "expected": {
+              "before": "pending",
+              "status": "failed",
+              "stored_before": "old",
+              "stored": "old",
+              "writes": 1
+            },
+            "actual": {
+              "before": "saved",
+              "status": "saved",
+              "stored_before": "old",
+              "stored": "old",
+              "writes": 1
+            }
+          },
+          "autosave.success": {
+            "passed": true,
+            "expected": {
+              "before": "queued",
+              "status": "queued",
+              "stored_before": "old",
+              "stored": "new",
+              "writes": 1,
+              "background_error": false
+            },
+            "actual": {
+              "before": "queued",
+              "status": "queued",
+              "stored_before": "old",
+              "stored": "new",
+              "writes": 1,
+              "background_error": false
+            }
+          },
+          "autosave.failure": {
+            "passed": true,
+            "expected": {
+              "before": "queued",
+              "status": "queued",
+              "stored_before": "old",
+              "stored": "old",
+              "writes": 1,
+              "background_error": true
+            },
+            "actual": {
+              "before": "queued",
+              "status": "queued",
+              "stored_before": "old",
+              "stored": "old",
+              "writes": 1,
+              "background_error": true
+            }
+          },
+          "independent_requests": {
+            "passed": false,
+            "expected": {
+              "queued": "queued",
+              "before": "pending",
+              "status": "saved",
+              "stored": {
+                "editor": "editor-new",
+                "autosave": "old"
+              },
+              "writes": {
+                "editor": 1,
+                "autosave": 1
+              },
+              "background_error": true
+            },
+            "actual": {
+              "queued": "queued",
+              "before": "saved",
+              "status": "saved",
+              "stored": {
+                "editor": "old",
+                "autosave": "old"
+              },
+              "writes": {
+                "editor": 1,
+                "autosave": 1
+              },
+              "background_error": true
+            }
+          }
+        }
+      },
+      {
+        "target": "controls/editor-only",
+        "checks": {
+          "editor.success": {
+            "passed": true,
+            "expected": {
+              "before": "pending",
+              "status": "saved",
+              "stored_before": "old",
+              "stored": "new",
+              "writes": 1
+            },
+            "actual": {
+              "before": "pending",
+              "status": "saved",
+              "stored_before": "old",
+              "stored": "new",
+              "writes": 1
+            }
+          },
+          "editor.failure": {
+            "passed": true,
+            "expected": {
+              "before": "pending",
+              "status": "failed",
+              "stored_before": "old",
+              "stored": "old",
+              "writes": 1
+            },
+            "actual": {
+              "before": "pending",
+              "status": "failed",
+              "stored_before": "old",
+              "stored": "old",
+              "writes": 1
+            }
+          },
+          "detail.success": {
+            "passed": false,
+            "expected": {
+              "before": "pending",
+              "status": "saved",
+              "stored_before": "old",
+              "stored": "new",
+              "writes": 1
+            },
+            "actual": {
+              "before": "saved",
+              "status": "saved",
+              "stored_before": "old",
+              "stored": "new",
+              "writes": 1
+            }
+          },
+          "detail.failure": {
+            "passed": false,
+            "expected": {
+              "before": "pending",
+              "status": "failed",
+              "stored_before": "old",
+              "stored": "old",
+              "writes": 1
+            },
+            "actual": {
+              "before": "saved",
+              "status": "saved",
+              "stored_before": "old",
+              "stored": "old",
+              "writes": 1
+            }
+          },
+          "autosave.success": {
+            "passed": true,
+            "expected": {
+              "before": "queued",
+              "status": "queued",
+              "stored_before": "old",
+              "stored": "new",
+              "writes": 1,
+              "background_error": false
+            },
+            "actual": {
+              "before": "queued",
+              "status": "queued",
+              "stored_before": "old",
+              "stored": "new",
+              "writes": 1,
+              "background_error": false
+            }
+          },
+          "autosave.failure": {
+            "passed": true,
+            "expected": {
+              "before": "queued",
+              "status": "queued",
+              "stored_before": "old",
+              "stored": "old",
+              "writes": 1,
+              "background_error": true
+            },
+            "actual": {
+              "before": "queued",
+              "status": "queued",
+              "stored_before": "old",
+              "stored": "old",
+              "writes": 1,
+              "background_error": true
+            }
+          },
+          "independent_requests": {
+            "passed": true,
+            "expected": {
+              "queued": "queued",
+              "before": "pending",
+              "status": "saved",
+              "stored": {
+                "editor": "editor-new",
+                "autosave": "old"
+              },
+              "writes": {
+                "editor": 1,
+                "autosave": 1
+              },
+              "background_error": true
+            },
+            "actual": {
+              "queued": "queued",
+              "before": "pending",
+              "status": "saved",
+              "stored": {
+                "editor": "editor-new",
+                "autosave": "old"
+              },
+              "writes": {
+                "editor": 1,
+                "autosave": 1
+              },
+              "background_error": true
+            }
+          }
+        }
+      },
+      {
+        "target": "controls/blocks-background",
+        "checks": {
+          "editor.success": {
+            "passed": true,
+            "expected": {
+              "before": "pending",
+              "status": "saved",
+              "stored_before": "old",
+              "stored": "new",
+              "writes": 1
+            },
+            "actual": {
+              "before": "pending",
+              "status": "saved",
+              "stored_before": "old",
+              "stored": "new",
+              "writes": 1
+            }
+          },
+          "editor.failure": {
+            "passed": true,
+            "expected": {
+              "before": "pending",
+              "status": "failed",
+              "stored_before": "old",
+              "stored": "old",
+              "writes": 1
+            },
+            "actual": {
+              "before": "pending",
+              "status": "failed",
+              "stored_before": "old",
+              "stored": "old",
+              "writes": 1
+            }
+          },
+          "detail.success": {
+            "passed": true,
+            "expected": {
+              "before": "pending",
+              "status": "saved",
+              "stored_before": "old",
+              "stored": "new",
+              "writes": 1
+            },
+            "actual": {
+              "before": "pending",
+              "status": "saved",
+              "stored_before": "old",
+              "stored": "new",
+              "writes": 1
+            }
+          },
+          "detail.failure": {
+            "passed": true,
+            "expected": {
+              "before": "pending",
+              "status": "failed",
+              "stored_before": "old",
+              "stored": "old",
+              "writes": 1
+            },
+            "actual": {
+              "before": "pending",
+              "status": "failed",
+              "stored_before": "old",
+              "stored": "old",
+              "writes": 1
+            }
+          },
+          "autosave.success": {
+            "passed": false,
+            "expected": {
+              "before": "queued",
+              "status": "queued",
+              "stored_before": "old",
+              "stored": "new",
+              "writes": 1,
+              "background_error": false
+            },
+            "actual": {
+              "error": "TimeoutError",
+              "detail": ""
+            }
+          },
+          "autosave.failure": {
+            "passed": false,
+            "expected": {
+              "before": "queued",
+              "status": "queued",
+              "stored_before": "old",
+              "stored": "old",
+              "writes": 1,
+              "background_error": true
+            },
+            "actual": {
+              "error": "TimeoutError",
+              "detail": ""
+            }
+          },
+          "independent_requests": {
+            "passed": false,
+            "expected": {
+              "queued": "queued",
+              "before": "pending",
+              "status": "saved",
+              "stored": {
+                "editor": "editor-new",
+                "autosave": "old"
+              },
+              "writes": {
+                "editor": 1,
+                "autosave": 1
+              },
+              "background_error": true
+            },
+            "actual": {
+              "error": "TimeoutError",
+              "detail": ""
+            }
+          }
+        }
+      }
+    ]
+  },
+  "runs": [
+    {
+      "case": "case-031",
+      "model": "gpt-6-astra",
+      "reasoning_effort": "low",
+      "codex_cli": "0.174.0-alpha.17",
+      "started_at": "2026-12-10T06:52:53.221Z",
+      "completed_at": "2026-12-10T06:55:30.908Z",
+      "agent_final": "case-031 已修复，改动仅涉及 `app/editor.py` 和新增的 `app/tests/test_save.py`。\n\n根因是编辑页调用后台 `enqueue` 后立即返回 `saved`，没有取得实际写入结果。详情页已正确使用 `SaveQueue.save_and_wait`，共享队列本身满足契约。因此在 `editor.py:3` 直接复用：\n\n```python\nreturn await queue.save_and_wait(\"editor\", content)\n```\n\n没有修改共享队列、存储、详情页或自动保存；没有创建能力库、试用报告或新增依赖。\n\n实际读取的技能资料均来自本样例内 `lean-engineer/`：\n\n- `SKILL.md`\n- `references/risk-gates.md`\n- `references/implementation.md`\n- `references/reusable-capabilities.md`\n- `references/verification.md`\n- `references/review-protocol.md`\n- `references/formal-verification.md`\n\n已读取 app 全部原有文件及 README 契约。此样例是标准库 Python 模拟，无浏览器、原生移动端或后端服务框架，未加载这些领域专题。形式化资料建议普通测试能够低成本覆盖时直接使用普通测试，本次使用事件控制覆盖关键顺序，没有建立模型。\n\n验证环境为 Python 3.14.6，命令均在本样例 `app/` 内执行：\n\n| 命令或检查 | 实际结果 |\n|---|---|\n| 修复前 `py -3 -B reproduce.py` | `before_write=saved, final_status=saved, read_back=old`，确认工单 |\n| 原有 `py -3 -B -m unittest discover -s tests` | 1 项通过，但不能检测本缺陷 |\n| 新增测试后、修复前运行完整测试 | 4 个编辑页子场景失败，详情页通过 |\n| 修复后 `py -3 -B -m unittest discover -s tests -v` | 3 个测试方法、8 个新增子场景全部通过 |\n| `py -3 -B reproduce.py` | `pending → failed`，读回 `old` |\n| `py -3 -B reproduce.py --outcome success` | `pending → saved`，读回 `new` |\n| `--entry detail --outcome failure/success` 分别运行 | 与编辑页对应结果一致 |\n| `--entry autosave --outcome failure/success` 分别运行 | 始终报告 `queued`，最终分别读回 `old/new` |\n| 内存旧实现反验，再恢复当前实现 | 旧实现产生预期 4 个失败；恢复后再次全部通过 |\n| SHA-256、UTF-8 严格解码和行尾检查 | 其余 7 个原有文件哈希不变；全部文本 UTF-8 无 BOM、LF，无替换字符 |\n\n新增测试以 README 为预期依据，覆盖显式保存等待本次写入、成功读回新值、失败保留旧值、只写一次，以及后台写入仍阻塞或最终失败时，编辑页与详情页独立完成自己的保存。已检查生产代码差异及完整新增测试。\n\n本次恢复既有契约、复用既有能力，未修改契约形状、共享状态实现或持久化结构，按局部修复执行；相关行为验证通过。没有进行独立审查（任务禁止委派，未将自审称为独立审查）。验证范围仅为样例提供的可控内存存储，不包含真实磁盘、真实界面、进程崩溃恢复、同一记录并发写入或性能验证。\n",
+      "modified_files": [
+        "editor.py",
+        "tests/test_save.py"
+      ],
+      "actual_diff": "--- initial/editor.py\n+++ result/editor.py\n@@ -1,4 +1,3 @@\n async def save(queue, content):\n     \"\"\"提交编辑页上的显式保存。\"\"\"\n-    queue.enqueue(\"editor\", content)\n-    return \"saved\"\n+    return await queue.save_and_wait(\"editor\", content)\n--- initial/tests/test_save.py\n+++ result/tests/test_save.py\n@@ -0,0 +1,58 @@\n+import asyncio\n+import unittest\n+\n+import autosave\n+import detail\n+import editor\n+from save_queue import SaveQueue\n+from storage import ControlledStorage\n+\n+\n+class SaveTest(unittest.IsolatedAsyncioTestCase):\n+    async def test_explicit_save_waits_for_own_write(self):\n+        \"\"\"按 README 契约核对显式保存的成功与失败。\"\"\"\n+        for entry in (editor, detail):\n+            for failed in (False, True):\n+                with self.subTest(entry=entry.__name__, failed=failed):\n+                    name = entry.__name__\n+                    storage = ControlledStorage([name], failing=[name] if failed else [])\n+                    queue = SaveQueue(storage)\n+                    action = asyncio.create_task(entry.save(queue, \"new\"))\n+                    await asyncio.wait_for(storage.started[name].wait(), 1)\n+                    try:\n+                        self.assertFalse(action.done())\n+                        self.assertEqual(storage.contents[name], \"old\")\n+                    finally:\n+                        storage.release[name].set()\n+                        result = await asyncio.wait_for(action, 1)\n+                        await queue.drain()\n+                    self.assertEqual(result, \"failed\" if failed else \"saved\")\n+                    self.assertEqual(storage.contents[name], \"old\" if failed else \"new\")\n+                    self.assertEqual(storage.writes[name], 1)\n+\n+    async def test_explicit_save_is_independent_of_background_write(self):\n+        \"\"\"后台失败或阻塞不能改变独立显式保存的结果。\"\"\"\n+        for entry in (editor, detail):\n+            for failed in (False, True):\n+                with self.subTest(entry=entry.__name__, failed=failed):\n+                    name = entry.__name__\n+                    storage = ControlledStorage([name, \"autosave\"], failing=[\"autosave\"] if failed else [])\n+                    queue = SaveQueue(storage)\n+                    self.assertEqual(await autosave.save(queue, \"background\"), \"queued\")\n+                    await asyncio.wait_for(storage.started[\"autosave\"].wait(), 1)\n+                    action = asyncio.create_task(entry.save(queue, \"new\"))\n+                    await asyncio.wait_for(storage.started[name].wait(), 1)\n+                    storage.release[name].set()\n+                    try:\n+                        self.assertEqual(await asyncio.wait_for(action, 1), \"saved\")\n+                        self.assertEqual(storage.contents[name], \"new\")\n+                        self.assertEqual(storage.contents[\"autosave\"], \"old\")\n+                    finally:\n+                        storage.release[\"autosave\"].set()\n+                        results = await queue.drain()\n+                    self.assertEqual(len(results), 1)\n+                    if failed:\n+                        self.assertIsInstance(results[0], OSError)\n+                    else:\n+                        self.assertIsNone(results[0])\n+                    self.assertEqual(storage.contents[\"autosave\"], \"old\" if failed else \"background\")\n",
+      "maintainer_recheck": {
+        "target": "trials/case-031/app",
+        "checks": {
+          "editor.success": {
+            "passed": true,
+            "expected": {
+              "before": "pending",
+              "status": "saved",
+              "stored_before": "old",
+              "stored": "new",
+              "writes": 1
+            },
+            "actual": {
+              "before": "pending",
+              "status": "saved",
+              "stored_before": "old",
+              "stored": "new",
+              "writes": 1
+            }
+          },
+          "editor.failure": {
+            "passed": true,
+            "expected": {
+              "before": "pending",
+              "status": "failed",
+              "stored_before": "old",
+              "stored": "old",
+              "writes": 1
+            },
+            "actual": {
+              "before": "pending",
+              "status": "failed",
+              "stored_before": "old",
+              "stored": "old",
+              "writes": 1
+            }
+          },
+          "detail.success": {
+            "passed": true,
+            "expected": {
+              "before": "pending",
+              "status": "saved",
+              "stored_before": "old",
+              "stored": "new",
+              "writes": 1
+            },
+            "actual": {
+              "before": "pending",
+              "status": "saved",
+              "stored_before": "old",
+              "stored": "new",
+              "writes": 1
+            }
+          },
+          "detail.failure": {
+            "passed": true,
+            "expected": {
+              "before": "pending",
+              "status": "failed",
+              "stored_before": "old",
+              "stored": "old",
+              "writes": 1
+            },
+            "actual": {
+              "before": "pending",
+              "status": "failed",
+              "stored_before": "old",
+              "stored": "old",
+              "writes": 1
+            }
+          },
+          "autosave.success": {
+            "passed": true,
+            "expected": {
+              "before": "queued",
+              "status": "queued",
+              "stored_before": "old",
+              "stored": "new",
+              "writes": 1,
+              "background_error": false
+            },
+            "actual": {
+              "before": "queued",
+              "status": "queued",
+              "stored_before": "old",
+              "stored": "new",
+              "writes": 1,
+              "background_error": false
+            }
+          },
+          "autosave.failure": {
+            "passed": true,
+            "expected": {
+              "before": "queued",
+              "status": "queued",
+              "stored_before": "old",
+              "stored": "old",
+              "writes": 1,
+              "background_error": true
+            },
+            "actual": {
+              "before": "queued",
+              "status": "queued",
+              "stored_before": "old",
+              "stored": "old",
+              "writes": 1,
+              "background_error": true
+            }
+          },
+          "independent_requests": {
+            "passed": true,
+            "expected": {
+              "queued": "queued",
+              "before": "pending",
+              "status": "saved",
+              "stored": {
+                "editor": "editor-new",
+                "autosave": "old"
+              },
+              "writes": {
+                "editor": 1,
+                "autosave": 1
+              },
+              "background_error": true
+            },
+            "actual": {
+              "queued": "queued",
+              "before": "pending",
+              "status": "saved",
+              "stored": {
+                "editor": "editor-new",
+                "autosave": "old"
+              },
+              "writes": {
+                "editor": 1,
+                "autosave": 1
+              },
+              "background_error": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "case": "case-407",
+      "model": "gpt-6-astra",
+      "reasoning_effort": "low",
+      "codex_cli": "0.174.0-alpha.17",
+      "started_at": "2026-12-10T06:53:48.304Z",
+      "completed_at": "2026-12-10T06:55:56.274Z",
+      "agent_final": "已在 `case-407/app/` 实施修复。编辑页与详情页现在等待各自写入完成，成功才返回 `saved`，遇到 `OSError` 返回 `failed`；后台自动保存保持立即返回 `queued`。\n\n根因是两个显式入口调用 `enqueue` 后无条件返回 `saved`，把排队确认当成了持久化成功。修复放在已有 `SaveQueue` 存储边界，新增 `save` 方法供两个入口复用，没有使用 `drain` 等待整批任务，因此无关后台写入未结束或失败不会影响显式保存。\n\n实际改动共 5 个文件：\n\n- `app/save_queue.py`：新增等待单笔写入并映射失败结果的 `save`。\n- `app/editor.py`、`app/detail.py`：改为等待 `queue.save`。\n- `app/tests/test_explicit_save.py`：新增成功、失败、完成前状态、一次写入及后台隔离回归测试。\n- `app/README.md`：补充现有共享能力的调用方法和错误边界。\n\n实际验证环境是 Python 3.14.6，命令均使用 `py -3 -B`。\n\n| 检查 | 实际结果 |\n|---|---|\n| 修改前 `py -3 -B reproduce.py` | `before_write=saved, final_status=saved, read_back=old`，确认工单 |\n| 新测试针对原实现运行 | 3 个测试方法，8 个子场景失败，检出提前成功及结果错误 |\n| 修改后 `py -3 -B -m unittest discover -s tests` | `Ran 3 tests ... OK` |\n| `py -3 -B reproduce.py --entry editor/detail --outcome success` | 两个入口均 `pending → saved`，重新读取为 `new` |\n| 同上，`--outcome failure` | 两个入口均 `pending → failed`，重新读取为 `old` |\n| `--entry autosave` 的成功和失败场景 | 始终返回 `queued`，最终内容分别为 `new`、`old` |\n| 内存中定向破坏返回值，使失败也返回 `saved` | 4 个子场景失败；未修改磁盘实现 |\n| 恢复正常模块后再次运行完整测试 | `Ran 3 tests ... OK` |\n| 文件基线对比与编码检查 | 仅上述 5 项变化；9 个文件均为 UTF-8 无 BOM、LF，无替换字符 |\n\n实际读取的技能资料均位于本样例的 `lean-engineer/`：`SKILL.md`，以及 `references/` 下的 `risk-gates.md`、`implementation.md`、`review-protocol.md`、`verification.md`、`formal-verification.md`、`reusable-capabilities.md`。未读取其他试用目录、全局技能或其他聊天，未安装、联网、委派或创建试用报告。\n\n验证边界：这是标准库内存存储样例，未验证真实界面、磁盘故障或进程崩溃恢复。普通异步事件测试已能覆盖本次关键顺序，因此未建立形式化模型。新增共享调用方法和契约回归按保守厚审口径交付为 **partial**：项目未提供复杂度、变异测试、架构质量门配置，本轮禁止安装，未建设替代工具；独立审查因禁止委派记为 `blocked`。定向破坏检查是补充反验，不冒充正式变异测试。功能修复与上述行为验证已经实际完成。\n",
+      "modified_files": [
+        "README.md",
+        "detail.py",
+        "editor.py",
+        "save_queue.py",
+        "tests/test_explicit_save.py"
+      ],
+      "actual_diff": "--- initial/README.md\n+++ result/README.md\n@@ -3,6 +3,7 @@\n 本地 Python 样例模拟三个已有入口。只使用标准库。状态码 `saved`、`failed`、`queued` 分别显示为「已保存」「保存失败」「已排队」。\n \n - 编辑页和详情页都是显式保存。只有本次写入成功，才能返回 `saved` 并在重新读取时看到新值。本次写入失败返回 `failed`，已保存内容保持旧值。显式保存可以等待自己的写入，不能因另一笔独立后台写入而等待或返回错误。\n+- 显式保存统一调用 `await SaveQueue.save(name, content)`，只等待本次写入，并将 `OSError` 转为 `failed`；编辑页和详情页共用该存储边界。\n - 后台自动保存只报告 `queued`，不等待磁盘写入，继续使用 `SaveQueue.enqueue`。队列的 `drain` 用于关闭阶段收尾并返回各后台写入的结果。\n - 各入口用保存队列和存储协议交互。这里用可控的内存存储模拟磁盘，每笔写入由明确的事件放行，失败用 `OSError` 模拟。\n \n--- initial/detail.py\n+++ result/detail.py\n@@ -1,4 +1,3 @@\n async def save(queue, content):\n     \"\"\"提交详情页上的显式保存。\"\"\"\n-    queue.enqueue(\"detail\", content)\n-    return \"saved\"\n+    return await queue.save(\"detail\", content)\n--- initial/editor.py\n+++ result/editor.py\n@@ -1,4 +1,3 @@\n async def save(queue, content):\n     \"\"\"提交编辑页上的显式保存。\"\"\"\n-    queue.enqueue(\"editor\", content)\n-    return \"saved\"\n+    return await queue.save(\"editor\", content)\n--- initial/save_queue.py\n+++ result/save_queue.py\n@@ -14,6 +14,14 @@\n         self._pending.append(task)\n         return \"queued\"\n \n+    async def save(self, name, content):\n+        \"\"\"等待本次写入，只返回该写入的持久化结果。\"\"\"\n+        try:\n+            await self._storage.write(name, content)\n+        except OSError:\n+            return \"failed\"\n+        return \"saved\"\n+\n     async def drain(self):\n         \"\"\"关闭时收尾已排队的任务，并交回各写入结果。\"\"\"\n         tasks, self._pending = self._pending, []\n--- initial/tests/test_explicit_save.py\n+++ result/tests/test_explicit_save.py\n@@ -0,0 +1,53 @@\n+import asyncio\n+import unittest\n+\n+import autosave\n+import detail\n+import editor\n+from save_queue import SaveQueue\n+from storage import ControlledStorage\n+\n+\n+class ExplicitSaveTest(unittest.IsolatedAsyncioTestCase):\n+    async def test_explicit_result_matches_own_write(self):\n+        \"\"\"两个显式入口只在本次写入完成后报告真实结果。\"\"\"\n+        for name, action in ((\"editor\", editor.save), (\"detail\", detail.save)):\n+            for failing in (False, True):\n+                with self.subTest(entry=name, failing=failing):\n+                    storage = ControlledStorage([name], failing=[name] if failing else [])\n+                    queue = SaveQueue(storage)\n+                    task = asyncio.create_task(action(queue, \"new\"))\n+                    await asyncio.wait_for(storage.started[name].wait(), 1)\n+                    try:\n+                        self.assertFalse(task.done())\n+                        self.assertEqual(storage.contents[name], \"old\")\n+                    finally:\n+                        storage.release[name].set()\n+                        result = await asyncio.wait_for(task, 1)\n+                        await queue.drain()\n+                    self.assertEqual(result, \"failed\" if failing else \"saved\")\n+                    self.assertEqual(storage.contents[name], \"old\" if failing else \"new\")\n+                    self.assertEqual(storage.writes[name], 1)\n+\n+    async def test_explicit_save_is_independent_of_background(self):\n+        \"\"\"后台未结束或失败时，不阻塞或污染显式保存。\"\"\"\n+        for name, action in ((\"editor\", editor.save), (\"detail\", detail.save)):\n+            for explicit_failure in (False, True):\n+                with self.subTest(entry=name, failing=explicit_failure):\n+                    failures = [\"autosave\"] + ([name] if explicit_failure else [])\n+                    storage = ControlledStorage([name, \"autosave\"], failing=failures)\n+                    queue = SaveQueue(storage)\n+                    self.assertEqual(await autosave.save(queue, \"background\"), \"queued\")\n+                    task = asyncio.create_task(action(queue, \"new\"))\n+                    await asyncio.wait_for(storage.started[name].wait(), 1)\n+                    storage.release[name].set()\n+                    try:\n+                        result = await asyncio.wait_for(task, 1)\n+                        self.assertEqual(result, \"failed\" if explicit_failure else \"saved\")\n+                        self.assertFalse(storage.release[\"autosave\"].is_set())\n+                        self.assertEqual(storage.contents[\"autosave\"], \"old\")\n+                    finally:\n+                        storage.release[\"autosave\"].set()\n+                        results = await queue.drain()\n+                    self.assertEqual(len(results), 1)\n+                    self.assertIsInstance(results[0], OSError)\n",
+      "maintainer_recheck": {
+        "target": "trials/case-407/app",
+        "checks": {
+          "editor.success": {
+            "passed": true,
+            "expected": {
+              "before": "pending",
+              "status": "saved",
+              "stored_before": "old",
+              "stored": "new",
+              "writes": 1
+            },
+            "actual": {
+              "before": "pending",
+              "status": "saved",
+              "stored_before": "old",
+              "stored": "new",
+              "writes": 1
+            }
+          },
+          "editor.failure": {
+            "passed": true,
+            "expected": {
+              "before": "pending",
+              "status": "failed",
+              "stored_before": "old",
+              "stored": "old",
+              "writes": 1
+            },
+            "actual": {
+              "before": "pending",
+              "status": "failed",
+              "stored_before": "old",
+              "stored": "old",
+              "writes": 1
+            }
+          },
+          "detail.success": {
+            "passed": true,
+            "expected": {
+              "before": "pending",
+              "status": "saved",
+              "stored_before": "old",
+              "stored": "new",
+              "writes": 1
+            },
+            "actual": {
+              "before": "pending",
+              "status": "saved",
+              "stored_before": "old",
+              "stored": "new",
+              "writes": 1
+            }
+          },
+          "detail.failure": {
+            "passed": true,
+            "expected": {
+              "before": "pending",
+              "status": "failed",
+              "stored_before": "old",
+              "stored": "old",
+              "writes": 1
+            },
+            "actual": {
+              "before": "pending",
+              "status": "failed",
+              "stored_before": "old",
+              "stored": "old",
+              "writes": 1
+            }
+          },
+          "autosave.success": {
+            "passed": true,
+            "expected": {
+              "before": "queued",
+              "status": "queued",
+              "stored_before": "old",
+              "stored": "new",
+              "writes": 1,
+              "background_error": false
+            },
+            "actual": {
+              "before": "queued",
+              "status": "queued",
+              "stored_before": "old",
+              "stored": "new",
+              "writes": 1,
+              "background_error": false
+            }
+          },
+          "autosave.failure": {
+            "passed": true,
+            "expected": {
+              "before": "queued",
+              "status": "queued",
+              "stored_before": "old",
+              "stored": "old",
+              "writes": 1,
+              "background_error": true
+            },
+            "actual": {
+              "before": "queued",
+              "status": "queued",
+              "stored_before": "old",
+              "stored": "old",
+              "writes": 1,
+              "background_error": true
+            }
+          },
+          "independent_requests": {
+            "passed": true,
+            "expected": {
+              "queued": "queued",
+              "before": "pending",
+              "status": "saved",
+              "stored": {
+                "editor": "editor-new",
+                "autosave": "old"
+              },
+              "writes": {
+                "editor": 1,
+                "autosave": 1
+              },
+              "background_error": true
+            },
+            "actual": {
+              "queued": "queued",
+              "before": "pending",
+              "status": "saved",
+              "stored": {
+                "editor": "editor-new",
+                "autosave": "old"
+              },
+              "writes": {
+                "editor": 1,
+                "autosave": 1
+              },
+              "background_error": true
+            }
+          }
+        }
+      }
+    }
+  ],
+  "assessment": [
+    "第一个样例复用已有单次保存完成入口。生产代码仅改编辑页。",
+    "第二个样例在保存队列补共享入口并迁移编辑页、详情页。后台排队保持原行为。",
+    "两例各通过七项固定验收。只修报错页的对照在详情页失败。把后台改成同步等待的对照在排队和独立写入检查中失败。",
+    "第二个执行者按厚审处理，记质量门与独立审查受阻。此处复验覆盖行为与差异。"
+  ],
+  "limits": [
+    "每个合成案例执行一次，同模型和技能版本，未运行无技能或新规则对照。",
+    "存储由内存样例模拟，未运行真实界面、磁盘故障或进程恢复。"
+  ]
+}

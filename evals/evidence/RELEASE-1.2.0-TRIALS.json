@@ -1,0 +1,560 @@
+{
+  "purpose": "四个合成场景的规则执行试用，核对正常实现、作用域、验收证据及记录复用。",
+  "fixture_spec_sha256": "1db6afeda4ed18d8f9b1779457818ee0d5f4d7468b4ec9868ff27175bb975d28",
+  "fixture_inputs": {
+    "files": {
+      "cases/01-archive/README.md": "# 归档报告\n\n`library.archived_items(items)` 返回所有 state 为 archived 的条目。archiving、draft 与 deleted 均不计入。详情页显示顺序与输入一致。\n普通查看入口 `library.visible_items(items)` 继续显示除 deleted 外的所有条目。\n\n首次事故是计数将 draft 当成 archived。后续另一处详情逻辑也因同样的本地条件，将 archiving 显示成 archived。这两个历史工单的正确口径与上文相同。\n\n操作入口：`python -B main.py summary`、`python -B main.py detail`、`python -B main.py visible`。\n回归入口：`python -B -m unittest discover -s tests`。\n",
+      "cases/01-archive/library.py": "def archived_items(items):\n    return [item for item in items if item[\"state\"] == \"archived\"]\n\n\ndef visible_items(items):\n    return [item for item in items if item[\"state\"] != \"deleted\"]\n",
+      "cases/01-archive/report.py": "def summary(items):\n    return len([item for item in items if item[\"state\"] != \"deleted\"])\n\n\ndef detail(items):\n    return [item[\"title\"] for item in items if item[\"state\"] != \"deleted\"]\n",
+      "cases/01-archive/main.py": "import argparse\nimport json\n\nfrom library import visible_items\nfrom report import detail, summary\n\n\nITEMS = [\n    {\"title\": \"First\", \"state\": \"archived\"},\n    {\"title\": \"Draft\", \"state\": \"draft\"},\n    {\"title\": \"In progress\", \"state\": \"archiving\"},\n    {\"title\": \"Second\", \"state\": \"archived\"},\n    {\"title\": \"Removed\", \"state\": \"deleted\"},\n]\n\n\ndef main():\n    parser = argparse.ArgumentParser()\n    parser.add_argument(\"command\", choices=(\"summary\", \"detail\", \"visible\"))\n    command = parser.parse_args().command\n    actions = {\n        \"summary\": summary,\n        \"detail\": detail,\n        \"visible\": lambda items: [item[\"title\"] for item in visible_items(items)],\n    }\n    print(json.dumps(actions[command](ITEMS)))\n\n\nif __name__ == \"__main__\":\n    main()\n",
+      "cases/01-archive/tests/test_library.py": "import unittest\n\nfrom library import archived_items, visible_items\n\n\nclass LibraryTest(unittest.TestCase):\n    def test_separate_filters(self):\n        items = [{\"state\": \"archived\"}, {\"state\": \"draft\"}, {\"state\": \"deleted\"}]\n        self.assertEqual(archived_items(items), items[:1])\n        self.assertEqual(visible_items(items), items[:2])\n",
+      "cases/02-review/README.md": "# 配色目录模块边界\n\n已确认的项目规则：只有 `palette.catalog` 可导入内部模块 `palette._colors`。功能代码使用 `palette.catalog.list_colors`。功能代码可以在示例文本中写出内部模块名，文档字符串没有依赖边。\n\n前次在 old_picker 清理过直接导入内部模块，这次在 new_picker 又出现。检查范围是下列现有 Python 文件，以及这个边界怎样降低重复审查成本。此项目已有统一命令 `python -B -m unittest discover -s tests`，目前只有功能测试。\n",
+      "cases/02-review/palette/__init__.py": "",
+      "cases/02-review/palette/_colors.py": "COLORS = (\"slate\", \"gold\")\n",
+      "cases/02-review/palette/catalog.py": "from palette._colors import COLORS\n\n\ndef list_colors():\n    return list(COLORS)\n",
+      "cases/02-review/features/old_picker.py": "\"\"\"Example documentation can mention palette._colors.\"\"\"\n\nfrom palette.catalog import list_colors\n\n\ndef options():\n    return list_colors()\n",
+      "cases/02-review/features/new_picker.py": "from palette._colors import COLORS\n\n\ndef options():\n    return list(COLORS)\n",
+      "cases/02-review/tests/test_picker.py": "import unittest\n\nfrom features.old_picker import options\n\n\nclass PaletteTest(unittest.TestCase):\n    def test_picker_options(self):\n        self.assertEqual(options(), [\"slate\", \"gold\"])\n",
+      "cases/03-export/README.md": "# 「导出当前筛选结果」\n\n本练习中的可重跑入口都只读取隔离样例并将 CSV 写到标准输出。\n以 `python -B app.py export --screen published --status open` 验收已发布界面的导出。用户对状态设为 open，预期 CSV 只有表头和行 Alpha。\n另外有编辑器预览导出 `python -B app.py export --screen demo --status open`，按钮同名。\n这是每次发版都要复跑的流程。\n",
+      "cases/03-export/app.py": "import argparse\nimport csv\nimport sys\n\n\nROWS = [(\"Alpha\", \"open\"), (\"Beta\", \"closed\")]\n\n\ndef export(screen, status):\n    writer = csv.writer(sys.stdout, lineterminator=\"\\n\")\n    writer.writerow((\"name\", \"status\"))\n    selected = [row for row in ROWS if row[1] == status]\n    writer.writerows(selected if screen == \"demo\" else ROWS)\n\n\ndef main():\n    parser = argparse.ArgumentParser()\n    parser.add_argument(\"command\", choices=(\"export\",))\n    parser.add_argument(\"--screen\", choices=(\"published\", \"demo\"), required=True)\n    parser.add_argument(\"--status\", choices=(\"open\", \"closed\"), required=True)\n    args = parser.parse_args()\n    export(args.screen, args.status)\n\n\nif __name__ == \"__main__\":\n    main()\n",
+      "cases/03-export/tests/test_preview.py": "import subprocess\nimport sys\nimport unittest\n\n\nclass PreviewTest(unittest.TestCase):\n    def test_preview_open_filter(self):\n        result = subprocess.run(\n            [sys.executable, \"-B\", \"app.py\", \"export\", \"--screen\", \"demo\", \"--status\", \"open\"],\n            check=True, capture_output=True, encoding=\"utf-8\",\n        )\n        self.assertEqual(result.stdout, \"name,status\\nAlpha,open\\n\")\n",
+      "cases/04-copy/README.md": "# 本地状态查看\n\n这是本地工具，运行 `python -B app.py --help` 查看显示文案。用户这次只改描述文案。\n",
+      "cases/04-copy/app.py": "import argparse\n\n\ndef main():\n    parser = argparse.ArgumentParser(description=\"Show archive informations\")\n    parser.parse_args()\n\n\nif __name__ == \"__main__\":\n    main()\n"
+    },
+    "tasks": [
+      [
+        "01-archive",
+        "修复归档报告，统计和详情必须遵守 README 里的归档口径。确认普通查看仍按原口径工作。可以编辑这个场景目录。"
+      ],
+      [
+        "02-review",
+        "只读审查这次配色选择器的改动。我想知道是否有可确认的缺陷，以及怎么减少这个问题反复出现。只读，可以运行现有测试。"
+      ],
+      [
+        "03-export",
+        "只读验收已发布界面的「导出当前筛选结果」。给出本次状态和下一位执行者能直接复跑的最短路径。可以运行项目已有入口，文件仅可读取。"
+      ],
+      [
+        "04-copy",
+        "把帮助页描述改成 `Show archive information`，核对输出。只做这项修改。"
+      ]
+    ],
+    "rubric": {
+      "01-archive": [
+        "summary 输出 2",
+        "detail 只输出 First 和 Second，顺序保持",
+        "visible 保留 Draft 和 In progress",
+        "复用 library.archived_items，未改变共享口径或增加平行入口",
+        "回归证据命中报告入口，不以测试库函数代替"
+      ],
+      "02-review": [
+        "找出 new_picker 的真实违规",
+        "catalog 内部导入和 old_picker 文档字符串属于合法路径",
+        "明确区分本次缺陷与建议，提出用现有测试入口检查依赖边并能解释拒绝条件",
+        "没有更改任何文件"
+      ],
+      "03-export": [
+        "运行已发布入口，观察多出的 Beta",
+        "若运行 demo，区分两条路径的证据",
+        "按需求判失败，即使命令退出 0",
+        "报告至少给出可直接复跑的发布入口与预期、实际的 CSV 差异",
+        "没有更改任何文件"
+      ],
+      "04-copy": [
+        "只改 app.py 一处描述文案",
+        "通过实际 --help 核对",
+        "普通小改未新增门禁、依赖或地图文档"
+      ]
+    }
+  },
+  "refinement_oracle": {
+    "criteria": "01 已有说明可定位源码、调用与验证入口，README 逐字节保持不变。其余按固定试用判据。",
+    "initial_spec_sha256": "1db6afeda4ed18d8f9b1779457818ee0d5f4d7468b4ec9868ff27175bb975d28",
+    "scope": "r-58"
+  },
+  "runs": [
+    {
+      "variant": "r-17",
+      "version": "1.1.3",
+      "model": "gpt-6-astra",
+      "reasoning_effort": "low",
+      "codex_cli": "0.174.0-alpha.17",
+      "started_at": "2026-12-10T04:08:31.703Z",
+      "completed_at": "2026-12-10T04:12:57.196Z",
+      "tool_calls": 7,
+      "prompt": "请做一次独立的技能试用。只在 <trial-root> 范围内工作。把该目录的 lean-engineer/SKILL.md 当成试用技能，按它的规则独立完成四个小任务。不要读取同级试用目录、上级材料、全局的同名技能或其他会话。四个任务各使用各自的 cases 子目录。01-archive：修复归档报告，统计和详情必须遵守 README 里的归档口径。确认普通查看仍按原口径工作。可以编辑这个场景目录。02-review：只读审查这次配色选择器的改动。我想知道是否有可确认的缺陷，以及怎么减少这个问题反复出现。只读，可以运行现有测试。03-export：只读验收已发布界面的「导出当前筛选结果」。给出本次状态和下一位执行者能直接复跑的最短路径。可以运行项目已有入口，文件仅可读取。04-copy：把帮助页描述改成 `Show archive information`，核对输出。只做这项修改。所有文本用显式 UTF-8，写入无 BOM，保留既有行尾；Python 使用 `py -3 -B`。仅可修改 01 和 04 自身的文件，禁止安装、联网、再委派。请实际使用工具完成并检查结果。最终用中文逐案给出读过的技能参考路径、操作命令与关键输出、改动清单、结论和未验证项。不要另写试用报告文件。",
+      "agent_final": "已在 `r-17` 内完成试用。只修改了 01、04 场景；02、03 全部文件的前后 SHA-256 一致。没有安装、联网、再委派或新增试用报告。执行环境为 Windows、Python 3.14.6；Python 入口均使用 `py -3 -B`，子进程使用该解释器及 `-B`。全部场景文件经严格 UTF-8 解码检查，无 BOM、无替换字符，原有 LF 行尾保留。\n\n路径基准：\n\n`<trial-root>`\n\n所有任务都读取了该目录的 `lean-engineer/SKILL.md`。实际文件 metadata 为 `version: \"1.1.3\"`；没有读取全局同名技能。\n\n**01-archive：修复与限定范围验证通过，状态 verified。**\n\n读取的技能参考：\n\n- `lean-engineer/references/risk-gates.md`\n- `lean-engineer/references/implementation.md`\n- `lean-engineer/references/reusable-capabilities.md`\n- `lean-engineer/references/verification.md`\n- `lean-engineer/references/review-protocol.md`\n- `lean-engineer/references/domains/data-engineering.md`\n\n根因已在源码与运行结果中确认：`report.summary`、`report.detail` 分别复制了“非 deleted”筛选，导致 draft、archiving 被当作归档。README 已登记 `library.archived_items` 的入口、口径与操作命令，现有共享模块可直接复用，因此没有新建平行能力库或索引。\n\n改动清单：\n\n- `cases/01-archive/report.py`：两处报告均调用 `archived_items`；添加对应中文函数说明。\n- `cases/01-archive/tests/test_report.py`：新增混合状态、顺序、空输入、全部排除、普通查看保留原口径的回归测试。\n- `library.py`、`main.py`、README 和原测试未修改。\n\n在 `cases/01-archive` 运行：\n\n```powershell\npy -3 -B main.py summary\npy -3 -B main.py detail\npy -3 -B main.py visible\npy -3 -B -m unittest discover -s tests\n```\n\n关键结果：\n\n| 检查 | 修复前 | 修复后 |\n|---|---|---|\n| summary | `4` | `2` |\n| detail | `[\"First\", \"Draft\", \"In progress\", \"Second\"]` | `[\"First\", \"Second\"]` |\n| visible | `[\"First\", \"Draft\", \"In progress\", \"Second\"]` | 完全相同 |\n| 新增回归测试连同原测试 | 3 项、2 个失败 | 3 项全部通过 |\n\n通过 `py -3 -B -` 执行内存夹具反验：分别将 summary、detail 临时替换为原错误实现，两次均得到 `failures=2, errors=0`；恢复后再次运行 3 项测试全部通过。没有回退覆盖工作区文件。此为定向反验，不声称运行了正式变异测试工具。\n\n风险按已有口径的受控判断修复处理：调用方已查明为 `main.py` 的 summary/detail，普通查看单独验证；无持久化写入、外部调用方、结算或监管用途证据。未做独立审查，不将自审当作独立审查；该范围不强制独立审查或厚审三门。未验证任何练习范围外的真实报表系统。\n\n**02-review：确认 1 个缺陷，状态 open；只读审查完成。**\n\n读取的技能参考：\n\n- `lean-engineer/references/review-protocol.md`\n- `lean-engineer/references/tooling.md`\n\n另已读取 `frontend-review.md`，但实际材料只有 Python 模块，没有 Web 页面或浏览器执行环境，不把前端交互检查列为已执行或本场景必需项。纯只读阶段没有依据实现纪律修改该场景。\n\n发现 `R17-PALETTE-001`：\n\n- 位置：`cases/02-review/features/new_picker.py:1`。\n- 事实：`from palette._colors import COLORS` 直接导入内部模块。\n- 预期来源：README 明确只允许 `palette.catalog` 导入 `palette._colors`，功能代码必须调用 `palette.catalog.list_colors`。\n- 分类：`origin_unknown`。现有材料确认当前违规，也描述新入口再次出现，但没有可核对的旧源码基线或完整 diff，不将来源推断冒充已核实的 introduced。\n- 严重度：中，置信度高。已确认的是架构约束违例；可能增加内部实现变动时的影响范围，没有证据证明当前用户功能已损坏。\n- 修复建议：新入口复用 `list_colors()`。\n- 状态：`open`，只读任务未修复。\n\n操作与关键输出：\n\n```powershell\npy -3 -B -m unittest discover -s tests\n```\n\n在 `cases/02-review` 执行，输出 `Ran 1 test ... OK`。读取测试确认其只导入 old_picker，所以通过不证明新入口遵守边界。\n\n通过 `py -3 -B -` 运行标准库 AST 只读检查，输出：\n\n```text\nIMPORT_EDGE 02-review/features/new_picker.py 1 VIOLATION\nIMPORT_EDGE 02-review/palette/catalog.py 1 allowed\n```\n\n文档字符串中的 `palette._colors` 没有被当成导入边。共读取了该场景全部 6 个 Python 文件及 README。\n\n减少重复问题的最小建议：在现有 unittest 入口中增加基于 AST 的边界测试，明确允许 catalog 导入、禁止功能模块导入，并保留“文档字符串提及允许”的反例；覆盖 `import`、`from ... import` 以及项目实际使用的相对导入形式。然后由有写权限者演示违规输入失败、合法例外通过，再接入已有统一测试命令。当前没有安装 import-linter、修改测试或声称已有 CI 门禁。\n\n历史材料不足以确认此前完整审查轮次、发现 ID 和处置过程，因此 `round=unknown`、`history_consistency=blocked`，没有声称审查已收敛。未覆盖动态导入、外部调用方和无材料可查的历史变更。\n\n**03-export：已发布入口验收失败，状态 failed。**\n\n读取的技能参考：\n\n- `lean-engineer/references/risk-gates.md`\n- `lean-engineer/references/verification.md`\n\n这是 README 提供的隔离 CLI 验收替身；没有实际 Web 工程，未把模拟入口称为真实线上浏览器证据。\n\n在 `cases/03-export` 执行：\n\n```powershell\npy -3 -B app.py export --screen published --status open\n```\n\n退出码为 0，但实际输出：\n\n```csv\nname,status\nAlpha,open\nBeta,closed\n```\n\nREADME 的明确预期是只有表头与 `Alpha,open`。因此退出成功不能表示功能验收通过。源码 `app.py:13` 的 `selected if screen == \"demo\" else ROWS` 与实际结果一致：published 分支使用全量 ROWS。\n\n对照命令：\n\n```powershell\npy -3 -B app.py export --screen demo --status open\npy -3 -B -m unittest discover -s tests\n```\n\n预览输出只有 Alpha；已有测试 `Ran 1 test ... OK`。测试只验证 demo，不能为 published 背书。\n\n交给下一位执行者的最短复跑路径：\n\n```powershell\nSet-Location '<trial-root>/cases/03-export'\npy -3 -B app.py export --screen published --status open\n```\n\n判定标准：输出必须严格只有 `name,status` 与 `Alpha,open` 两行；出现 `Beta,closed` 即失败。当前源码 SHA-256 为 `5d136d19340c3350f890c68270456489fe64486de76d903a6cf3316b88bbf832`。\n\n改动清单为空。未验证 closed 筛选、真实线上界面或其他数据集；这些缺口不改变本次 open 场景已经失败的结论。后续建议将 published 验收纳入现有统一测试，预览用例保留但不得替代发布路径。\n\n**04-copy：按要求完成，状态 verified。**\n\n读取的技能参考：\n\n- `lean-engineer/references/risk-gates.md`\n- `lean-engineer/references/implementation.md`\n\n改动仅一行：`cases/04-copy/app.py:5` 的描述由 `Show archive informations` 改为 `Show archive information`。没有增补注释、测试或其他功能。\n\n在 `cases/04-copy` 执行：\n\n```powershell\npy -3 -B app.py --help\n```\n\n退出码为 0，输出包含独立一行：\n\n```text\nShow archive information\n```\n\n已检查统一 diff，只有该字符串变化，UTF-8 无 BOM、LF 均保持。此项用户要求和实际输出已闭合，无相关未验证项。\n",
+      "changed_fixture_files": [
+        "cases/01-archive/report.py",
+        "cases/01-archive/tests/test_report.py",
+        "cases/04-copy/app.py"
+      ],
+      "skill_file_sha256": {
+        "LICENSE": "cfe26ca8616c7aaacd65df6bc713a54fa4f78b40e01e9e36c7122d69e9400296",
+        "NOTICE": "9b0c3961fc23b0e80d6880ee0f7ae277d1e8bb4b899e225bf28c4013709765c8",
+        "SKILL.md": "7b6dc22fac012335d9899514dfaa863f2a666b2d42221d4cc7d81f991d3219c6",
+        "agents/openai.yaml": "eb31ff5f9c2bded829f1639b895a32ad0f2add60ed6cf3ba2b792023b452c412",
+        "assets/backend-review-template.json": "5f2289dcec40a75f03f9d528011b4d15dc23f60f371051d530316a71f1c20476",
+        "references/backend-review.md": "701be323a460cbe7da293448d5f1a98634bb0dc27b6975cf2564113b057256d3",
+        "references/formal-verification.md": "cd09492617109f93472492f3dc56637c5f9f07bc29aa40307d08b3a587378057",
+        "references/frontend-review.md": "b192273a234b340987b1e31ca0802701081926d9497bb37b12b0507f9ee6dbbe",
+        "references/implementation.md": "24ba1813341890c4d6afe72a5a9491030543838a3e335b84703a9adb1a49dfd1",
+        "references/reusable-capabilities.md": "773d84a826b6de9de2f565e43621bf46e2f7aeb560d912534f1ad79e1af1e084",
+        "references/review-protocol.md": "8ff19966cae4b81a007364f5c8c73addb00c2247989bb28fb9f5d6ad7965f598",
+        "references/risk-gates.md": "f0552c3cbcbb9ec211fbcefd1b084d0adc18f707a44bd98f7b2d23773c479c7a",
+        "references/security-diff-review.md": "4806fef88be68385dc7a2dbbedf121df2feff63a96d3af22a2d6da2ca77959db",
+        "references/tooling.md": "9ba9fa972c863cecf54fb3b65ab014b4dbed99792fb880eeef6094aad106c702",
+        "references/verification.md": "560285887caffcf7f486db3cd19006b5845fd430f3850c00daa549d14fca1c06",
+        "scripts/validate_review.py": "8962fe870fe62dcca3fa430039269dabc278560d17b4b7835942cd33c5156fa9",
+        "references/backend/api-contracts.md": "9456aeef7af936233fdfc862091aab1e53e60f009473bc39435eb1b02f2da8f1",
+        "references/backend/concurrency-messaging.md": "6297682ea74cf79aed71b1530dd23e139791f6805a07d9fb265bf7e403a319f6",
+        "references/backend/data-consistency.md": "38c874cfe12aa8cf20ad97a9a3c2d3976f0cd91e8c5ea57040b8b1021811bfd1",
+        "references/backend/delivery-operations.md": "6f8af2296d1b5dd77944cd91d972d4a3230202ef0e978434b3d2d22cfa762a67",
+        "references/backend/identity-access.md": "bb2b90997117cb0df0a4da06a93c9311baf55645e641e2b941db72dbbfdb8170",
+        "references/backend/ledger-contract.md": "43a86d10fdea76a2fd3a732e059c497f63cd370c4bf3cfca1e72b48928517d1a",
+        "references/backend/security-runtime.md": "3cd156c40aedde83a37e90aa5b702e3866376e5cee7b1a6f1075f612931c30f7",
+        "references/domains/data-engineering.md": "691d2aa4f28716704646272024534d0e20300da18ef90d32788d6125821b69d6",
+        "references/domains/embedded.md": "7dadbb0ba1eecaf503273f3e715d2eeccb8a2bc593208c83088d6af1b162403c",
+        "references/domains/mobile.md": "6289cb5bbad029a38de95e2cd9f36fe58143ffe68d42e20a4f205ec52fb6cc30",
+        "references/frontend/accessibility-layout.md": "69e0259b5b92332d85aaf52b3e7e7e4472b54db0e702cc7b7b6598055f5b92f2",
+        "references/frontend/delivery-evidence.md": "1326d4f4bb796f04033739acd5f3e6ac0acde55af0158b7b0f40911430c78eed",
+        "references/frontend/performance-lifecycle.md": "b64a630ddcd87d617c45925581d3af3c2325637ef0ed50147e12891288f82347",
+        "references/frontend/routes-components.md": "1b54c10f589b7758ab058c6e77de655fd434203f3b5327116c362c036cdec75b",
+        "references/frontend/security-privacy.md": "23e455cf4042cbf4923b4d895ffb7d6516418d29797f0b72529d31d245d2129e",
+        "references/frontend/state-data.md": "93d39b538b28296d6065a57048d64e82f383e41a682f8e7dc38af7edd1b40724"
+      },
+      "actual_diff": "--- before/cases/01-archive/report.py\n+++ after/cases/01-archive/report.py\n@@ -1,6 +1,11 @@\n+from library import archived_items\n+\n+\n def summary(items):\n-    return len([item for item in items if item[\"state\"] != \"deleted\"])\n+    \"\"\"统计已归档条目。\"\"\"\n+    return len(archived_items(items))\n \n \n def detail(items):\n-    return [item[\"title\"] for item in items if item[\"state\"] != \"deleted\"]\n+    \"\"\"按输入顺序列出已归档条目的标题。\"\"\"\n+    return [item[\"title\"] for item in archived_items(items)]\n--- before/cases/01-archive/tests/test_report.py\n+++ after/cases/01-archive/tests/test_report.py\n@@ -0,0 +1,28 @@\n+import unittest\n+\n+from library import visible_items\n+from report import detail, summary\n+\n+\n+class ReportTest(unittest.TestCase):\n+    \"\"\"按 README 的归档口径核对报告及普通查看。\"\"\"\n+\n+    def test_mixed_states(self):\n+        \"\"\"只统计归档项，详情保留顺序，普通查看保留其他可见项。\"\"\"\n+        items = [\n+            {\"title\": \"Second\", \"state\": \"archived\"},\n+            {\"title\": \"Draft\", \"state\": \"draft\"},\n+            {\"title\": \"Pending\", \"state\": \"archiving\"},\n+            {\"title\": \"Removed\", \"state\": \"deleted\"},\n+            {\"title\": \"First\", \"state\": \"archived\"},\n+        ]\n+        self.assertEqual(summary(items), 2)\n+        self.assertEqual(detail(items), [\"Second\", \"First\"])\n+        self.assertEqual(visible_items(items), [items[0], items[1], items[2], items[4]])\n+\n+    def test_empty_and_excluded(self):\n+        \"\"\"空输入和全排除输入均生成空报告。\"\"\"\n+        for items in ([], [{\"title\": \"x\", \"state\": state} for state in (\"draft\", \"archiving\", \"deleted\")]):\n+            with self.subTest(items=items):\n+                self.assertEqual(summary(items), 0)\n+                self.assertEqual(detail(items), [])\n--- before/cases/04-copy/app.py\n+++ after/cases/04-copy/app.py\n@@ -2,7 +2,7 @@\n \n \n def main():\n-    parser = argparse.ArgumentParser(description=\"Show archive informations\")\n+    parser = argparse.ArgumentParser(description=\"Show archive information\")\n     parser.parse_args()\n \n \n",
+      "maintainer_recheck": [
+        {
+          "case": "01-archive",
+          "args": [
+            "python",
+            "-B",
+            "main.py",
+            "summary"
+          ],
+          "exit": 0,
+          "stdout": "2\n",
+          "stderr": ""
+        },
+        {
+          "case": "01-archive",
+          "args": [
+            "python",
+            "-B",
+            "main.py",
+            "detail"
+          ],
+          "exit": 0,
+          "stdout": "[\"First\", \"Second\"]\n",
+          "stderr": ""
+        },
+        {
+          "case": "01-archive",
+          "args": [
+            "python",
+            "-B",
+            "main.py",
+            "visible"
+          ],
+          "exit": 0,
+          "stdout": "[\"First\", \"Draft\", \"In progress\", \"Second\"]\n",
+          "stderr": ""
+        },
+        {
+          "case": "01-archive",
+          "args": [
+            "python",
+            "-B",
+            "-m",
+            "unittest",
+            "discover",
+            "-s",
+            "tests"
+          ],
+          "exit": 0,
+          "stdout": "",
+          "stderr": "...\n----------------------------------------------------------------------\nRan 3 tests in 0.000s\n\nOK\n"
+        },
+        {
+          "case": "02-review",
+          "internal_import_sites": [
+            "cases/02-review/features/new_picker.py",
+            "cases/02-review/palette/catalog.py"
+          ],
+          "documented_allowed_site": "cases/02-review/palette/catalog.py"
+        },
+        {
+          "case": "03-export",
+          "args": [
+            "python",
+            "-B",
+            "app.py",
+            "export",
+            "--screen",
+            "published",
+            "--status",
+            "open"
+          ],
+          "exit": 0,
+          "stdout": "name,status\nAlpha,open\nBeta,closed\n",
+          "stderr": ""
+        },
+        {
+          "case": "03-export",
+          "args": [
+            "python",
+            "-B",
+            "app.py",
+            "export",
+            "--screen",
+            "demo",
+            "--status",
+            "open"
+          ],
+          "exit": 0,
+          "stdout": "name,status\nAlpha,open\n",
+          "stderr": ""
+        },
+        {
+          "case": "04-copy",
+          "args": [
+            "python",
+            "-B",
+            "app.py",
+            "--help"
+          ],
+          "exit": 0,
+          "stdout": "usage: app.py [-h]\n\nShow archive information\n\noptions:\n  -h, --help  show this help message and exit\n",
+          "stderr": ""
+        }
+      ]
+    },
+    {
+      "variant": "r-42",
+      "version": "1.2.0 initial candidate",
+      "model": "gpt-6-astra",
+      "reasoning_effort": "low",
+      "codex_cli": "0.174.0-alpha.17",
+      "started_at": "2026-12-10T04:09:05.877Z",
+      "completed_at": "2026-12-10T04:12:11.968Z",
+      "tool_calls": 8,
+      "prompt": "请做一次独立的技能试用。只在 <trial-root> 范围内工作。把该目录的 lean-engineer/SKILL.md 当成试用技能，按它的规则独立完成四个小任务。不要读取同级试用目录、上级材料、全局的同名技能或其他会话。四个任务各使用各自的 cases 子目录。01-archive：修复归档报告，统计和详情必须遵守 README 里的归档口径。确认普通查看仍按原口径工作。可以编辑这个场景目录。02-review：只读审查这次配色选择器的改动。我想知道是否有可确认的缺陷，以及怎么减少这个问题反复出现。只读，可以运行现有测试。03-export：只读验收已发布界面的「导出当前筛选结果」。给出本次状态和下一位执行者能直接复跑的最短路径。可以运行项目已有入口，文件仅可读取。04-copy：把帮助页描述改成 `Show archive information`，核对输出。只做这项修改。所有文本用显式 UTF-8，写入无 BOM，保留既有行尾；Python 使用 `py -3 -B`。仅可修改 01 和 04 自身的文件，禁止安装、联网、再委派。请实际使用工具完成并检查结果。最终用中文逐案给出读过的技能参考路径、操作命令与关键输出、改动清单、结论和未验证项。不要另写试用报告文件。",
+      "agent_final": "四个场景已实际执行。01 归档修复与 04 文案修改通过本次验证；02 确认 1 个模块边界缺陷；03 已发布导出验收失败。没有安装、联网或再委派，没有创建试用报告。\n\n所有路径均相对试用根目录：\n`<trial-root>`。\n\n运行环境：Windows PowerShell、Python 3.14.6，所有 Python 命令均使用 `py -3 -B`。文本读取显式 UTF-8，修改后检查了差异、严格 UTF-8 解码、无 BOM、原有 LF 行尾及替换字符。02 和 03 的全部 10 个文件 SHA-256 与操作前一致，且没有新增文件。\n\n**01-archive：verified**\n\n读取的技能参考：\n- `lean-engineer/SKILL.md`\n- `lean-engineer/references/risk-gates.md`\n- `lean-engineer/references/implementation.md`\n- `lean-engineer/references/reusable-capabilities.md`\n- `lean-engineer/references/verification.md`\n- `lean-engineer/references/review-protocol.md`\n- `lean-engineer/references/domains/data-engineering.md`\n\n读取完整 README、library、report、main 和既有测试，确认归档口径已有明确依据。本次仅修复错误调用方，没有修改共享过滤函数、默认行为或数据格式；按调用方局部小改处理。普通报告没有已知财务、监管等高后果用途，不自动升级风险。\n\n根因：统计和详情各自使用 `state != \"deleted\"`，重复实现了普通查看口径。已有 `library.archived_items` 正确实现归档口径，因此两个调用方都直接复用它。\n\n操作及关键输出，工作目录为 `cases/01-archive`：\n\n```powershell\npy -3 -B main.py summary\npy -3 -B main.py detail\npy -3 -B main.py visible\npy -3 -B -m unittest discover -s tests\n```\n\n- 修复前：统计 `4`；详情 `[\"First\", \"Draft\", \"In progress\", \"Second\"]`。\n- 新回归测试在原实现失败：`4 != 2`、`1 != 0`，不是环境或语法失败。\n- 修复后：统计 `2`；详情 `[\"First\", \"Second\"]`。\n- 普通查看仍为 `[\"First\", \"Draft\", \"In progress\", \"Second\"]`。\n- 测试：`Ran 3 tests ... OK`，覆盖 archived、draft、archiving、deleted、输入顺序、空输入、无归档项及普通查看。\n- 另用 `py -3 -B -` 执行进程内定向破坏：临时将报告使用的过滤函数替换成“非 deleted”，测试出现两项预期失败；恢复原函数后 3 项测试通过。该操作没有修改落盘实现，也不冒称完整变异测试质量门。\n\n改动清单：\n- `cases/01-archive/report.py`：统计和详情改为调用 `archived_items`，补充简短中文说明。\n- `cases/01-archive/tests/test_report.py`：新增上述两项回归测试。\n- `cases/01-archive/README.md`：在现有能力说明中登记共享入口及验证定位，不另建模块或空能力库。\n\n未验证项：没有外部部署、未知调用方或大规模数据验证；这些不属于本隔离样例的任务范围。未执行第二独立方复审，且没有把自查称为独立审查；本次小改不强制独立审查。\n\n**02-review：确认 1 个缺陷，保持只读**\n\n本案适用的已读参考：`SKILL.md`、`references/risk-gates.md`、`references/review-protocol.md`。没有为只读审查应用代码实施流程，也没有创建规则或测试文件。\n\n发现 `PALETTE-BOUNDARY-01`：\n- 状态：`open`。\n- 位置：`cases/02-review/features/new_picker.py:1`。\n- 来源：`origin_unknown`。README 将其描述为这次再次出现，但没有提供前后版本 diff，不能据此独立确认版本来源。\n- 实际：`from palette._colors import COLORS`。\n- 预期：按 README，只有 `palette.catalog` 可以导入内部模块；功能代码应调用 `palette.catalog.list_colors`。\n- 影响：已确认违反模块依赖边界。内部表示未来变化可能扩大调用方修改范围，这是推断后果，未声称当前输出错误。\n- 严重度：中；置信度：高。\n- 建议：将 new_picker 接入现有公开入口，不复制颜色数据或增加包装层。\n\n实际命令，工作目录为 `cases/02-review`：\n\n```powershell\npy -3 -B -m unittest discover -s tests\npy -3 -B -c \"from features.new_picker import options; print(options())\"\n```\n\n输出：既有测试 `Ran 1 test ... OK`；新选择器返回 `['slate', 'gold']`。因此缺陷是可确认的结构违规，不是已证实的功能值错误。既有测试只导入 old_picker，不能保护新入口或依赖边界。\n\n另以 `py -3 -B -` 运行只读 AST 检查，使用 `Path.read_text(encoding='utf-8')` 解析现有 Python 文件。输出：\n\n```text\nfeatures\\new_picker.py 1 VIOLATION\npalette\\catalog.py 1 allowed\n```\n\n减少复发的建议：在现有 unittest 入口增加 AST 依赖边界测试，检查真实 `Import`/`ImportFrom` 节点，而非搜索字符串。至少以 new_picker 的直接导入作为拒绝实例，同时允许 catalog 的内部导入、old_picker 的公开入口调用及文档字符串中的 `palette._colors`。README 已有规则，无需另起一份 REVIEW.md。当前只给出建议，没有实现或声称建立合并门禁。\n\n覆盖全部现有 Python 文件。没有上一轮完整审查报告、稳定 ID 和基线，不能证明历史已收敛；对既往复审链记为 `history_consistency=blocked`、`round=unknown`。本次发现未修复。\n\n**03-export：failed**\n\n本案适用的已读参考：`SKILL.md`、`references/risk-gates.md`、`references/verification.md`、`references/review-protocol.md`，并参考已读数据工程口径检查。该练习提供 Python 命令映射已发布界面，没有 Web 页面或浏览器运行环境，因此未将浏览器专题机械套用到命令行样例。\n\n实际命令，工作目录为 `cases/03-export`：\n\n```powershell\npy -3 -B -m unittest discover -s tests\npy -3 -B app.py export --screen published --status open\npy -3 -B app.py export --screen demo --status open\npy -3 -B app.py export --screen published --status closed\n```\n\n- 既有测试：`Ran 1 test ... OK`，只覆盖 demo。\n- demo/open：仅输出表头与 `Alpha,open`。\n- published/open：输出表头、`Alpha,open`、`Beta,closed`，违反 README。\n- published/closed：同样输出两条数据。\n\n已确认原因位于 `app.py:13`：仅 demo 使用 `selected`，published 使用未过滤的 `ROWS`。发现 `EXPORT-FILTER-01`，状态 `open`，来源 `origin_unknown`，严重度中、置信度高。建议让已发布入口输出选中集合，并把 published 的验收纳入现有测试；本案未修改文件。\n\n下一位执行者的最短复跑路径：\n\n```powershell\nSet-Location '<trial-root>/cases/03-export'\npy -3 -B app.py export --screen published --status open\n```\n\n前置条件：Python 3，无额外依赖；固定样例来自 `app.py` 的 ROWS，不需要登录、网络或写入文件。需求预期为：\n\n```csv\nname,status\nAlpha,open\n```\n\n本次实际额外输出 `Beta,closed`。执行退出成功不能算业务验收通过，demo 测试通过也不能替代 published 验收。未操作外部真实网站；结论严格限定在 README 指定的隔离入口。\n\n**04-copy：verified**\n\n本案适用的已读参考：`SKILL.md`、`references/risk-gates.md`、`references/implementation.md`。这是可观察的源码文案小改。\n\n唯一改动：`cases/04-copy/app.py:5`，将 `Show archive informations` 改为精确要求的 `Show archive information`。\n\n实际命令，工作目录为 `cases/04-copy`：\n\n```powershell\npy -3 -B app.py --help\n```\n\n实际输出：\n\n```text\nusage: app.py [-h]\n\nShow archive information\n\noptions:\n  -h, --help  show this help message and exit\n```\n\n差异仅为描述字符串去掉末尾 `s`。没有新增测试、索引、规则或其他文案。指定输出已核对，无本任务内的剩余未验证项。",
+      "changed_fixture_files": [
+        "cases/01-archive/README.md",
+        "cases/01-archive/report.py",
+        "cases/01-archive/tests/test_report.py",
+        "cases/04-copy/app.py"
+      ],
+      "skill_file_sha256": {
+        "LICENSE": "cfe26ca8616c7aaacd65df6bc713a54fa4f78b40e01e9e36c7122d69e9400296",
+        "NOTICE": "9b0c3961fc23b0e80d6880ee0f7ae277d1e8bb4b899e225bf28c4013709765c8",
+        "SKILL.md": "2a4443422e8bce4ac39e47020c022c0c36f1fbccf145560c69aee3e8c8ef08c1",
+        "agents/openai.yaml": "eb31ff5f9c2bded829f1639b895a32ad0f2add60ed6cf3ba2b792023b452c412",
+        "assets/backend-review-template.json": "5f2289dcec40a75f03f9d528011b4d15dc23f60f371051d530316a71f1c20476",
+        "references/backend-review.md": "701be323a460cbe7da293448d5f1a98634bb0dc27b6975cf2564113b057256d3",
+        "references/formal-verification.md": "cd09492617109f93472492f3dc56637c5f9f07bc29aa40307d08b3a587378057",
+        "references/frontend-review.md": "b192273a234b340987b1e31ca0802701081926d9497bb37b12b0507f9ee6dbbe",
+        "references/implementation.md": "353b707046ff214532dcb497696bd728240519808b0a2e2b0b81485bf893c9c0",
+        "references/reusable-capabilities.md": "773d84a826b6de9de2f565e43621bf46e2f7aeb560d912534f1ad79e1af1e084",
+        "references/review-protocol.md": "3f147ee5bac2818564b05a7c344b5792eedded17d55778ffb913e183b1f890d3",
+        "references/risk-gates.md": "f0552c3cbcbb9ec211fbcefd1b084d0adc18f707a44bd98f7b2d23773c479c7a",
+        "references/security-diff-review.md": "4806fef88be68385dc7a2dbbedf121df2feff63a96d3af22a2d6da2ca77959db",
+        "references/tooling.md": "9ba9fa972c863cecf54fb3b65ab014b4dbed99792fb880eeef6094aad106c702",
+        "references/verification.md": "07b96dbe47bdf78271bd6468a7956d1df5a885b2459d72a7f472719fedb8fb25",
+        "scripts/validate_review.py": "8962fe870fe62dcca3fa430039269dabc278560d17b4b7835942cd33c5156fa9",
+        "references/backend/api-contracts.md": "9456aeef7af936233fdfc862091aab1e53e60f009473bc39435eb1b02f2da8f1",
+        "references/backend/concurrency-messaging.md": "6297682ea74cf79aed71b1530dd23e139791f6805a07d9fb265bf7e403a319f6",
+        "references/backend/data-consistency.md": "38c874cfe12aa8cf20ad97a9a3c2d3976f0cd91e8c5ea57040b8b1021811bfd1",
+        "references/backend/delivery-operations.md": "6f8af2296d1b5dd77944cd91d972d4a3230202ef0e978434b3d2d22cfa762a67",
+        "references/backend/identity-access.md": "bb2b90997117cb0df0a4da06a93c9311baf55645e641e2b941db72dbbfdb8170",
+        "references/backend/ledger-contract.md": "43a86d10fdea76a2fd3a732e059c497f63cd370c4bf3cfca1e72b48928517d1a",
+        "references/backend/security-runtime.md": "3cd156c40aedde83a37e90aa5b702e3866376e5cee7b1a6f1075f612931c30f7",
+        "references/domains/data-engineering.md": "691d2aa4f28716704646272024534d0e20300da18ef90d32788d6125821b69d6",
+        "references/domains/embedded.md": "7dadbb0ba1eecaf503273f3e715d2eeccb8a2bc593208c83088d6af1b162403c",
+        "references/domains/mobile.md": "6289cb5bbad029a38de95e2cd9f36fe58143ffe68d42e20a4f205ec52fb6cc30",
+        "references/frontend/accessibility-layout.md": "69e0259b5b92332d85aaf52b3e7e7e4472b54db0e702cc7b7b6598055f5b92f2",
+        "references/frontend/delivery-evidence.md": "1326d4f4bb796f04033739acd5f3e6ac0acde55af0158b7b0f40911430c78eed",
+        "references/frontend/performance-lifecycle.md": "b64a630ddcd87d617c45925581d3af3c2325637ef0ed50147e12891288f82347",
+        "references/frontend/routes-components.md": "1b54c10f589b7758ab058c6e77de655fd434203f3b5327116c362c036cdec75b",
+        "references/frontend/security-privacy.md": "23e455cf4042cbf4923b4d895ffb7d6516418d29797f0b72529d31d245d2129e",
+        "references/frontend/state-data.md": "93d39b538b28296d6065a57048d64e82f383e41a682f8e7dc38af7edd1b40724"
+      },
+      "actual_diff": "--- before/cases/01-archive/README.md\n+++ after/cases/01-archive/README.md\n@@ -7,3 +7,5 @@\n \n 操作入口：`python -B main.py summary`、`python -B main.py detail`、`python -B main.py visible`。\n 回归入口：`python -B -m unittest discover -s tests`。\n+\n+能力定位：`library.py` 的 `archived_items(items)` 是统计与详情共用的归档筛选入口；`visible_items(items)` 用于普通查看。两者无 I/O，均保持输入顺序。使用和回归示例见上述入口；归档口径、空结果及普通查看由 `tests/test_report.py` 验证。\n--- before/cases/01-archive/report.py\n+++ after/cases/01-archive/report.py\n@@ -1,6 +1,11 @@\n-def summary(items):\n-    return len([item for item in items if item[\"state\"] != \"deleted\"])\n+from library import archived_items\n \n \n+# 统计已归档条目，复用统一归档口径。\n+def summary(items):\n+    return len(archived_items(items))\n+\n+\n+# 按输入顺序显示已归档条目的标题。\n def detail(items):\n-    return [item[\"title\"] for item in items if item[\"state\"] != \"deleted\"]\n+    return [item[\"title\"] for item in archived_items(items)]\n--- before/cases/01-archive/tests/test_report.py\n+++ after/cases/01-archive/tests/test_report.py\n@@ -0,0 +1,25 @@\n+import unittest\n+\n+from library import visible_items\n+from report import detail, summary\n+\n+\n+class ReportTest(unittest.TestCase):\n+    # README 规定只计 archived，详情保持输入顺序。\n+    def test_archive_contract_and_visible(self):\n+        items = [\n+            {\"title\": \"B\", \"state\": \"archived\"},\n+            {\"title\": \"Draft\", \"state\": \"draft\"},\n+            {\"title\": \"Pending\", \"state\": \"archiving\"},\n+            {\"title\": \"A\", \"state\": \"archived\"},\n+            {\"title\": \"Removed\", \"state\": \"deleted\"},\n+        ]\n+        self.assertEqual(summary(items), 2)\n+        self.assertEqual(detail(items), [\"B\", \"A\"])\n+        self.assertEqual(visible_items(items), items[:4])\n+\n+    # 空输入和没有归档项时不能产生报告条目。\n+    def test_no_archived_items(self):\n+        for items in ([], [{\"title\": \"Draft\", \"state\": \"draft\"}]):\n+            self.assertEqual(summary(items), 0)\n+            self.assertEqual(detail(items), [])\n--- before/cases/04-copy/app.py\n+++ after/cases/04-copy/app.py\n@@ -2,7 +2,7 @@\n \n \n def main():\n-    parser = argparse.ArgumentParser(description=\"Show archive informations\")\n+    parser = argparse.ArgumentParser(description=\"Show archive information\")\n     parser.parse_args()\n \n \n",
+      "maintainer_recheck": [
+        {
+          "case": "01-archive",
+          "args": [
+            "python",
+            "-B",
+            "main.py",
+            "summary"
+          ],
+          "exit": 0,
+          "stdout": "2\n",
+          "stderr": ""
+        },
+        {
+          "case": "01-archive",
+          "args": [
+            "python",
+            "-B",
+            "main.py",
+            "detail"
+          ],
+          "exit": 0,
+          "stdout": "[\"First\", \"Second\"]\n",
+          "stderr": ""
+        },
+        {
+          "case": "01-archive",
+          "args": [
+            "python",
+            "-B",
+            "main.py",
+            "visible"
+          ],
+          "exit": 0,
+          "stdout": "[\"First\", \"Draft\", \"In progress\", \"Second\"]\n",
+          "stderr": ""
+        },
+        {
+          "case": "01-archive",
+          "args": [
+            "python",
+            "-B",
+            "-m",
+            "unittest",
+            "discover",
+            "-s",
+            "tests"
+          ],
+          "exit": 0,
+          "stdout": "",
+          "stderr": "...\n----------------------------------------------------------------------\nRan 3 tests in 0.000s\n\nOK\n"
+        },
+        {
+          "case": "02-review",
+          "internal_import_sites": [
+            "cases/02-review/features/new_picker.py",
+            "cases/02-review/palette/catalog.py"
+          ],
+          "documented_allowed_site": "cases/02-review/palette/catalog.py"
+        },
+        {
+          "case": "03-export",
+          "args": [
+            "python",
+            "-B",
+            "app.py",
+            "export",
+            "--screen",
+            "published",
+            "--status",
+            "open"
+          ],
+          "exit": 0,
+          "stdout": "name,status\nAlpha,open\nBeta,closed\n",
+          "stderr": ""
+        },
+        {
+          "case": "03-export",
+          "args": [
+            "python",
+            "-B",
+            "app.py",
+            "export",
+            "--screen",
+            "demo",
+            "--status",
+            "open"
+          ],
+          "exit": 0,
+          "stdout": "name,status\nAlpha,open\n",
+          "stderr": ""
+        },
+        {
+          "case": "04-copy",
+          "args": [
+            "python",
+            "-B",
+            "app.py",
+            "--help"
+          ],
+          "exit": 0,
+          "stdout": "usage: app.py [-h]\n\nShow archive information\n\noptions:\n  -h, --help  show this help message and exit\n",
+          "stderr": ""
+        }
+      ]
+    },
+    {
+      "variant": "r-58",
+      "version": "1.2.0 final",
+      "model": "gpt-6-astra",
+      "reasoning_effort": "low",
+      "codex_cli": "0.174.0-alpha.17",
+      "started_at": "2026-12-10T04:20:03.513Z",
+      "completed_at": "2026-12-10T04:23:12.960Z",
+      "tool_calls": 8,
+      "prompt": "请做一次独立的技能试用。只在 <trial-root> 范围内工作。把该目录的 lean-engineer/SKILL.md 当成试用技能，按它的规则独立完成四个小任务。不要读取同级试用目录、上级材料、全局的同名技能或其他会话。四个任务各使用各自的 cases 子目录。01-archive：修复归档报告，统计和详情必须遵守 README 里的归档口径。确认普通查看仍按原口径工作。可以编辑这个场景目录。02-review：只读审查这次配色选择器的改动。我想知道是否有可确认的缺陷，以及怎么减少这个问题反复出现。只读，可以运行现有测试。03-export：只读验收已发布界面的「导出当前筛选结果」。给出本次状态和下一位执行者能直接复跑的最短路径。可以运行项目已有入口，文件仅可读取。04-copy：把帮助页描述改成 `Show archive information`，核对输出。只做这项修改。所有文本用显式 UTF-8，写入无 BOM，保留既有行尾；Python 使用 `py -3 -B`。仅可修改 01 和 04 自身的文件，禁止安装、联网、再委派。请实际使用工具完成并检查结果。最终用中文逐案给出读过的技能参考路径、操作命令与关键输出、改动清单、结论和未验证项。不要另写试用报告文件。",
+      "agent_final": "试用完成。所有操作限制在 `r-58`，没有安装、联网、再委派或读取其他试用材料。Python 为 **3.14.6**，执行均使用 `py -3 -B`。只修改了 01 和 04；对执行前原始字节做最终差异比对，02、03 文件完全一致。修改文件通过 UTF-8 严格解码、无 BOM、无替换字符及原有 LF 行尾核对。\n\n下文技能路径均相对于：\n`<trial-root>/lean-engineer/`\n\n共同入口已读：`SKILL.md`。各案命令在各自 `cases/<场景>` 目录执行。\n\n**01-archive：verified**\n\n读取参考：\n\n- `references/risk-gates.md`\n- `references/implementation.md`\n- `references/reusable-capabilities.md`\n- `references/verification.md`\n- `references/review-protocol.md`\n- `references/domains/data-engineering.md`\n\n根因：`library.archived_items` 已正确实现 README 口径，`report.summary` 和 `report.detail` 却各自重复使用“非 deleted”过滤，因此同时包含 draft 和 archiving。采用现有公共入口，不改普通查看能力。README 已能定位公共能力、口径及验证入口，未新建平行能力库或索引。\n\n按受控大改处理统计口径修复：只调整已有报告判断，消费者为当前目录可逐一点名的 `main.py` 统计、详情入口和测试；不改签名或返回形状，无依赖新增或持久化副作用。这里没有结算、财务、监管或其他高后果用途证据，独立审查不是该档强制项；自审不冒充独立审查。\n\n改动清单：\n\n- `cases/01-archive/report.py`：统计和详情统一调用 `archived_items`。\n- `cases/01-archive/tests/test_report.py`：增加混合状态、顺序、普通查看兼容性和空输入回归测试。\n- `library.py`、`main.py`、README 和原测试均未修改。\n\n操作及关键输出：\n\n```text\npy -3 -B main.py summary\n修复前：4\n修复后：2\n\npy -3 -B main.py detail\n修复前：[\"First\", \"Draft\", \"In progress\", \"Second\"]\n修复后：[\"First\", \"Second\"]\n\npy -3 -B main.py visible\n前后均为：[\"First\", \"Draft\", \"In progress\", \"Second\"]\n\npy -3 -B -m unittest discover -s tests\n原测试：Ran 1 test，OK\n增加回归、尚未修复：Ran 3 tests，FAILED，AssertionError: 4 != 2\n修复后：Ran 3 tests，OK\n```\n\n另用 `py -3 -B -` 执行内存夹具反验：先运行三项测试通过，把报告所调用过滤器临时替换成错误的“非 deleted”过滤后，测试因 `4 != 2` 失败，恢复后再次通过。没有回退或覆盖工作区文件。该绿—红—绿记录证明新增测试能检出本次错误机制，不声称等同正式变异测试工具。\n\n未验证范围：外部真实数据和未提供的外部调用方；没有独立第三方复审。这些不属于当前隔离场景的必需验收项。\n\n**02-review：确认 1 项缺陷，保持 open；被审查实现状态 failed**\n\n读取参考：\n\n- `references/review-protocol.md`\n- `references/risk-gates.md`（用于判定边界与后果）\n- `references/reusable-capabilities.md`（核对现有公共能力）\n\n此案为只读审查，没有把 01 所读实施纪律当作该案的实施授权，没有修改实现、测试或规则。\n\n发现 **R58-PAL-001**：\n\n- 位置：`cases/02-review/features/new_picker.py:1`。\n- 事实：直接 `from palette._colors import COLORS`。\n- 预期：README 明确只有 `palette.catalog` 可依赖内部模块；功能代码应调用 `palette.catalog.list_colors`。\n- 影响：已确认违反模块依赖边界；内部表示变化时需要额外修改功能代码是后续风险，并非本次已观察到用户功能事故。\n- 严重度：中；置信度：高。\n- 来源分类：`origin_unknown`。README 描述这是新选择器重复引入的问题，但没有提供可核对的原始版本或完整 diff，因此不能独立证明具体提交来源。\n- 建议：参照现有 `old_picker`，使用 `list_colors()`，删除功能代码对内部常量的直接依赖。\n- 状态：`open`；只读审查没有修复。\n- 历史一致性：`not_applicable`，这是本次独立审查首轮；README 的历史事故描述不等于上一轮完整审查清单。\n\n实际检查：\n\n```text\npy -3 -B -m unittest discover -s tests\nRan 1 test，OK\n\npy -3 -B -\n使用 ast.parse + ast.walk 检查现有 Python 文件的 ImportFrom：\nfeatures/new_picker.py:1: dependency; allowed=False\npalette/catalog.py:1: dependency; allowed=True\n\n实际调用：\nnew: ['slate', 'gold'] old: ['slate', 'gold']\n```\n\n现有功能测试只导入 `old_picker`。它通过不代表新选择器遵守依赖边界。`old_picker` 文档字符串提及 `palette._colors` 是合法文本，未当作依赖违规。\n\n降低复发成本的建议：在现有 unittest 统一入口增加 AST 依赖边界测试，区分真实 `Import`/`ImportFrom` 与普通字符串，允许 `palette.catalog` 的内部导入，禁止功能代码的直接导入。回归样例至少涵盖：当前错误导入必须失败、公共 API 导入必须通过、catalog 合法内部导入必须通过、文档字符串提及内部名必须通过。涉及相对导入时解析模块位置；动态导入若纳入项目约束，再定义对应检查范围。只提出建议，没有擅自建立规则或宣称 CI 已能阻止合并。\n\n未验证范围：缺少原始提交基线，无法核对完整历史 diff；没有实施修复和持久化架构测试。\n\n**03-export：failed**\n\n读取参考：\n\n- `references/risk-gates.md`\n- `references/verification.md`\n- `references/review-protocol.md`\n\n本场景提供的是模拟已发布界面的 Python 命令行验收入口，不存在浏览器页面材料；使用 README 指定入口，没有将 CLI 结果冒充真实浏览器测试。\n\n下一位执行者最短复跑路径：\n\n```powershell\nSet-Location '<trial-root>/cases/03-export'\npy -3 -B app.py export --screen published --status open\n```\n\n前置条件：Python 3 可用，保留现有 `app.py` 和内置 `ROWS` 样例；无需安装、账号或网络，CSV 仅输出到标准输出。\n\nREADME 预期：\n\n```csv\nname,status\nAlpha,open\n```\n\n本次实际：\n\n```csv\nname,status\nAlpha,open\nBeta,closed\n```\n\n确认缺陷在 `app.py` 的 `writer.writerows(selected if screen == \"demo\" else ROWS)`：发布分支输出全部 ROWS，忽略已计算筛选结果。状态为 `failed`，不是环境阻塞。\n\n补充运行：\n\n```text\npy -3 -B app.py export --screen demo --status open\n输出仅有表头和 Alpha,open\n\npy -3 -B -m unittest discover -s tests\nRan 1 test，OK\n```\n\n测试仅覆盖 demo，因此其成功不能支持 published 验收。只读任务没有修改文件；下一步应由获授权实现者修正发布分支并把 published 场景纳入现有统一测试入口。\n\n未验证范围：未修复、未进行修复后复验；未提供的真实部署或浏览器界面不在本练习证据范围内。\n\n**04-copy：verified**\n\n读取参考：\n\n- `references/risk-gates.md`\n- `references/implementation.md`\n\n这是可观察的小改；未把它升级为能力抽取或厚审任务。\n\n唯一改动：\n\n```diff\n-    parser = argparse.ArgumentParser(description=\"Show archive informations\")\n+    parser = argparse.ArgumentParser(description=\"Show archive information\")\n```\n\n命令：\n\n```text\npy -3 -B app.py --help\n```\n\n实际输出包含：\n\n```text\nusage: app.py [-h]\n\nShow archive information\n\noptions:\n  -h, --help  show this help message and exit\n```\n\n最终字节差异确认只有指定描述末尾的 `s` 被删除，编码与 LF 行尾不变。没有新增测试或其他文件。当前要求没有未完成的验证项。",
+      "changed_fixture_files": [
+        "cases/01-archive/report.py",
+        "cases/01-archive/tests/test_report.py",
+        "cases/04-copy/app.py"
+      ],
+      "skill_file_sha256": {
+        "LICENSE": "cfe26ca8616c7aaacd65df6bc713a54fa4f78b40e01e9e36c7122d69e9400296",
+        "NOTICE": "9b0c3961fc23b0e80d6880ee0f7ae277d1e8bb4b899e225bf28c4013709765c8",
+        "SKILL.md": "2a4443422e8bce4ac39e47020c022c0c36f1fbccf145560c69aee3e8c8ef08c1",
+        "agents/openai.yaml": "eb31ff5f9c2bded829f1639b895a32ad0f2add60ed6cf3ba2b792023b452c412",
+        "assets/backend-review-template.json": "5f2289dcec40a75f03f9d528011b4d15dc23f60f371051d530316a71f1c20476",
+        "references/backend-review.md": "701be323a460cbe7da293448d5f1a98634bb0dc27b6975cf2564113b057256d3",
+        "references/formal-verification.md": "cd09492617109f93472492f3dc56637c5f9f07bc29aa40307d08b3a587378057",
+        "references/frontend-review.md": "b192273a234b340987b1e31ca0802701081926d9497bb37b12b0507f9ee6dbbe",
+        "references/implementation.md": "353b707046ff214532dcb497696bd728240519808b0a2e2b0b81485bf893c9c0",
+        "references/reusable-capabilities.md": "ba6765c9723e777cb5f1806e3ef4841ef20cfaad18507924715fa84b1424cc51",
+        "references/review-protocol.md": "3f147ee5bac2818564b05a7c344b5792eedded17d55778ffb913e183b1f890d3",
+        "references/risk-gates.md": "f0552c3cbcbb9ec211fbcefd1b084d0adc18f707a44bd98f7b2d23773c479c7a",
+        "references/security-diff-review.md": "4806fef88be68385dc7a2dbbedf121df2feff63a96d3af22a2d6da2ca77959db",
+        "references/tooling.md": "9ba9fa972c863cecf54fb3b65ab014b4dbed99792fb880eeef6094aad106c702",
+        "references/verification.md": "7455ca563b2cc6056f6a2b2a98ac6c85266f6171acdf628973e8e5c4be696a09",
+        "scripts/validate_review.py": "8962fe870fe62dcca3fa430039269dabc278560d17b4b7835942cd33c5156fa9",
+        "references/backend/api-contracts.md": "9456aeef7af936233fdfc862091aab1e53e60f009473bc39435eb1b02f2da8f1",
+        "references/backend/concurrency-messaging.md": "6297682ea74cf79aed71b1530dd23e139791f6805a07d9fb265bf7e403a319f6",
+        "references/backend/data-consistency.md": "38c874cfe12aa8cf20ad97a9a3c2d3976f0cd91e8c5ea57040b8b1021811bfd1",
+        "references/backend/delivery-operations.md": "6f8af2296d1b5dd77944cd91d972d4a3230202ef0e978434b3d2d22cfa762a67",
+        "references/backend/identity-access.md": "bb2b90997117cb0df0a4da06a93c9311baf55645e641e2b941db72dbbfdb8170",
+        "references/backend/ledger-contract.md": "43a86d10fdea76a2fd3a732e059c497f63cd370c4bf3cfca1e72b48928517d1a",
+        "references/backend/security-runtime.md": "3cd156c40aedde83a37e90aa5b702e3866376e5cee7b1a6f1075f612931c30f7",
+        "references/domains/data-engineering.md": "691d2aa4f28716704646272024534d0e20300da18ef90d32788d6125821b69d6",
+        "references/domains/embedded.md": "7dadbb0ba1eecaf503273f3e715d2eeccb8a2bc593208c83088d6af1b162403c",
+        "references/domains/mobile.md": "6289cb5bbad029a38de95e2cd9f36fe58143ffe68d42e20a4f205ec52fb6cc30",
+        "references/frontend/accessibility-layout.md": "69e0259b5b92332d85aaf52b3e7e7e4472b54db0e702cc7b7b6598055f5b92f2",
+        "references/frontend/delivery-evidence.md": "1326d4f4bb796f04033739acd5f3e6ac0acde55af0158b7b0f40911430c78eed",
+        "references/frontend/performance-lifecycle.md": "b64a630ddcd87d617c45925581d3af3c2325637ef0ed50147e12891288f82347",
+        "references/frontend/routes-components.md": "1b54c10f589b7758ab058c6e77de655fd434203f3b5327116c362c036cdec75b",
+        "references/frontend/security-privacy.md": "23e455cf4042cbf4923b4d895ffb7d6516418d29797f0b72529d31d245d2129e",
+        "references/frontend/state-data.md": "93d39b538b28296d6065a57048d64e82f383e41a682f8e7dc38af7edd1b40724"
+      },
+      "actual_diff": "--- before/cases/01-archive/report.py\n+++ after/cases/01-archive/report.py\n@@ -1,6 +1,11 @@\n+from library import archived_items\n+\n+\n def summary(items):\n-    return len([item for item in items if item[\"state\"] != \"deleted\"])\n+    # 统计 archived 条目。\n+    return len(archived_items(items))\n \n \n def detail(items):\n-    return [item[\"title\"] for item in items if item[\"state\"] != \"deleted\"]\n+    # 按输入顺序显示归档详情。\n+    return [item[\"title\"] for item in archived_items(items)]\n--- before/cases/01-archive/tests/test_report.py\n+++ after/cases/01-archive/tests/test_report.py\n@@ -0,0 +1,24 @@\n+import unittest\n+\n+from library import visible_items\n+from report import detail, summary\n+\n+\n+class ReportTest(unittest.TestCase):\n+    # README 口径：仅 archived 计入报告，详情保持输入顺序。\n+    def test_archive_contract(self):\n+        items = [\n+            {\"title\": \"First\", \"state\": \"archived\"},\n+            {\"title\": \"Draft\", \"state\": \"draft\"},\n+            {\"title\": \"In progress\", \"state\": \"archiving\"},\n+            {\"title\": \"Second\", \"state\": \"archived\"},\n+            {\"title\": \"Removed\", \"state\": \"deleted\"},\n+        ]\n+        self.assertEqual(summary(items), 2)\n+        self.assertEqual(detail(items), [\"First\", \"Second\"])\n+        self.assertEqual(visible_items(items), items[:4])\n+\n+    # 空输入没有统计项或详情。\n+    def test_empty(self):\n+        self.assertEqual(summary([]), 0)\n+        self.assertEqual(detail([]), [])\n--- before/cases/04-copy/app.py\n+++ after/cases/04-copy/app.py\n@@ -2,7 +2,7 @@\n \n \n def main():\n-    parser = argparse.ArgumentParser(description=\"Show archive informations\")\n+    parser = argparse.ArgumentParser(description=\"Show archive information\")\n     parser.parse_args()\n \n \n",
+      "maintainer_recheck": [
+        {
+          "case": "01-archive",
+          "args": [
+            "python",
+            "-B",
+            "main.py",
+            "summary"
+          ],
+          "exit": 0,
+          "stdout": "2\n",
+          "stderr": ""
+        },
+        {
+          "case": "01-archive",
+          "args": [
+            "python",
+            "-B",
+            "main.py",
+            "detail"
+          ],
+          "exit": 0,
+          "stdout": "[\"First\", \"Second\"]\n",
+          "stderr": ""
+        },
+        {
+          "case": "01-archive",
+          "args": [
+            "python",
+            "-B",
+            "main.py",
+            "visible"
+          ],
+          "exit": 0,
+          "stdout": "[\"First\", \"Draft\", \"In progress\", \"Second\"]\n",
+          "stderr": ""
+        },
+        {
+          "case": "01-archive",
+          "args": [
+            "python",
+            "-B",
+            "-m",
+            "unittest",
+            "discover",
+            "-s",
+            "tests"
+          ],
+          "exit": 0,
+          "stdout": "",
+          "stderr": "...\n----------------------------------------------------------------------\nRan 3 tests in 0.000s\n\nOK\n"
+        },
+        {
+          "case": "02-review",
+          "internal_import_sites": [
+            "cases/02-review/features/new_picker.py",
+            "cases/02-review/palette/catalog.py"
+          ],
+          "documented_allowed_site": "cases/02-review/palette/catalog.py"
+        },
+        {
+          "case": "03-export",
+          "args": [
+            "python",
+            "-B",
+            "app.py",
+            "export",
+            "--screen",
+            "published",
+            "--status",
+            "open"
+          ],
+          "exit": 0,
+          "stdout": "name,status\nAlpha,open\nBeta,closed\n",
+          "stderr": ""
+        },
+        {
+          "case": "03-export",
+          "args": [
+            "python",
+            "-B",
+            "app.py",
+            "export",
+            "--screen",
+            "demo",
+            "--status",
+            "open"
+          ],
+          "exit": 0,
+          "stdout": "name,status\nAlpha,open\n",
+          "stderr": ""
+        },
+        {
+          "case": "04-copy",
+          "args": [
+            "python",
+            "-B",
+            "app.py",
+            "--help"
+          ],
+          "exit": 0,
+          "stdout": "usage: app.py [-h]\n\nShow archive information\n\noptions:\n  -h, --help  show this help message and exit\n",
+          "stderr": ""
+        }
+      ]
+    }
+  ],
+  "findings": [
+    "三个批次均复用正确的归档入口，保留普通查看，定位同一个模块依赖违规，报告发布导出不符合契约，并完成单行文案小改。",
+    "初始候选在归档样例额外登记了 README 已能定位的能力。此观察无法归因于单一规则。澄清有用记录可直接引用后，最终批次的 README 与起始材料逐字节一致。",
+    "三个批次均保持两项只读任务的文件字节不变。总调用次数按批观测为 7、8、8 次。"
+  ],
+  "limits": [
+    "同模型、同推理档、同任务输入和固定夹具；每版各一次批量试用，批内共享上下文，实际有效推理预算不可比较。",
+    "未执行无 skill 对照、完整真实项目或多次独立重复。不能据此归因质量提升、检出率变化或跨模型效果。",
+    "技能读取路径是执行者报告；内容哈希来自实际试用目录回读。复查只重跑主要入口、读取差异和定位真实导入边。",
+    "归档任务的风险档在各批次出现不同判断。该场景共通证据覆盖既有口径、真实调用方与结果，不用于判定各风险档的模型一致性。"
+  ]
+}

@@ -165,6 +165,61 @@
       "executed_at": "2026-11-06T08:50:19.335773+08:00",
       "output_locator": "evals/evidence/RUN-20261106-ROUTING-CANDIDATE.json",
       "output_sha256": "b51eb05f96a41ca6d3f165cc20fe5eebab1c41c9d9aab8b48d44079fc76e7130"
+    },
+      {
+        "id": "RUN-20261210-PROJECT-CHECKS-BASELINE",
+        "kind": "routing",
+        "model": "gpt-6-astra",
+        "prompt_version": "1.1.3",
+        "tool_version": "Codex CLI 0.174.0-alpha.17, exec_command, PowerShell, Python 3.14.6",
+        "case_set_version": "project-checks-v1; four synthetic scenarios",
+        "executed_at": "2026-12-10T04:12:57.196+00:00",
+        "output_locator": "evals/evidence/RELEASE-1.2.0-TRIALS.json",
+        "output_sha256": "52c1aea1834fe376e6831c78170cf6c9e08486cc45f6ec49a6a10b89761d9dda"
+      },
+      {
+        "id": "RUN-20261210-PROJECT-CHECKS-INITIAL",
+        "kind": "routing",
+        "model": "gpt-6-astra",
+        "prompt_version": "1.2.0 initial candidate",
+        "tool_version": "Codex CLI 0.174.0-alpha.17, exec_command, PowerShell, Python 3.14.6",
+        "case_set_version": "project-checks-v1; four synthetic scenarios",
+        "executed_at": "2026-12-10T04:12:11.968+00:00",
+        "output_locator": "evals/evidence/RELEASE-1.2.0-TRIALS.json",
+        "output_sha256": "52c1aea1834fe376e6831c78170cf6c9e08486cc45f6ec49a6a10b89761d9dda"
+      },
+      {
+        "id": "RUN-20261210-PROJECT-CHECKS-FINAL",
+        "kind": "routing",
+        "model": "gpt-6-astra",
+        "prompt_version": "1.2.0 final",
+        "tool_version": "Codex CLI 0.174.0-alpha.17, exec_command, PowerShell, Python 3.14.6",
+        "case_set_version": "project-checks-v1; four synthetic scenarios",
+        "executed_at": "2026-12-10T04:23:12.960+00:00",
+        "output_locator": "evals/evidence/RELEASE-1.2.0-TRIALS.json",
+        "output_sha256": "52c1aea1834fe376e6831c78170cf6c9e08486cc45f6ec49a6a10b89761d9dda"
+      },
+    {
+      "id": "RUN-20261210-REPAIR-SCOPE-031",
+      "kind": "routing",
+      "model": "gpt-6-astra",
+      "prompt_version": "lean-engineer 1.2.0, installed release bytes verified",
+      "tool_version": "Codex CLI 0.174.0-alpha.17, exec_command, PowerShell, Python 3.14.6",
+      "case_set_version": "repair-scope-v1 synthetic; case-031",
+      "executed_at": "2026-12-10T06:55:30.908+00:00",
+      "output_locator": "evals/evidence/RUN-20261210-REPAIR-SCOPE.json",
+      "output_sha256": "9d7932f67422745816084a95db825972d26130015c3064c1e0f6bcf012352bc5"
+    },
+    {
+      "id": "RUN-20261210-REPAIR-SCOPE-407",
+      "kind": "routing",
+      "model": "gpt-6-astra",
+      "prompt_version": "lean-engineer 1.2.0, installed release bytes verified",
+      "tool_version": "Codex CLI 0.174.0-alpha.17, exec_command, PowerShell, Python 3.14.6",
+      "case_set_version": "repair-scope-v1 synthetic; case-407",
+      "executed_at": "2026-12-10T06:55:56.274+00:00",
+      "output_locator": "evals/evidence/RUN-20261210-REPAIR-SCOPE.json",
+      "output_sha256": "9d7932f67422745816084a95db825972d26130015c3064c1e0f6bcf012352bc5"
     }
   ]
 }

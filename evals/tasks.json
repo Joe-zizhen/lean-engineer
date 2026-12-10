@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "model_runs": 15,
+  "model_runs": 20,
   "note": "Evaluation definitions only. Actual model run records are stored in runs.json.",
   "cases": [
     {

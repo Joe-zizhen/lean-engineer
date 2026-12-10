@@ -26,7 +26,7 @@ EVIDENCE_FOR_CHECK = {
     "static": ("source", "test", "runtime"),
     "behavior": ("test", "runtime"),
     "measurement": ("measurement",),
-    "model": ("model", "test"),
+    "model": ("model",),
 }
 
 

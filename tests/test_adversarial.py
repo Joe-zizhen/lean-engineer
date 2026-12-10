@@ -81,6 +81,21 @@ class ReleaseGateAdversarialTests(unittest.TestCase):
         result = validate_review(data)
         self.assertFalse(result["ok"])
 
+    def test_model_check_requires_model_evidence_but_allows_code_replay(self):
+        data = valid_review()
+        check = self.check("CHK-MODEL", "model", "passed")
+        check["evidence_ids"] = ["EV-T"]
+        data["checks"].append(check)
+        result = validate_review(data)
+        self.assertFalse(result["ok"])
+        self.assertFalse(result["summary"]["release_ready"])
+
+        data["evidence"].append(self.evidence("EV-M", "model"))
+        check["evidence_ids"].append("EV-M")
+        result = validate_review(data)
+        self.assertTrue(result["ok"], result["errors"])
+        self.assertTrue(result["summary"]["release_ready"])
+
     def test_release_evidence_must_link_a_passed_check(self):
         data = valid_review()
         data["evidence"].append(

@@ -66,7 +66,9 @@
 | `static` | `source`、`test`、`runtime` |
 | `behavior` | `test`、`runtime` |
 | `measurement` | `measurement` |
-| `model` | `model`、`test` |
+| `model` | `model` |
+
+测试入口调用模型检查器时，将可核对的模型检查输出登记为 `model`。代码反例重放仍登记为 `test` 或 `runtime`。既有台账只登记了测试证据时，提供实际模型输出并补登，否则按实际情况记录 `blocked` 或 `not_run`。
 
 `passed` 和 `failed` 都必须有证据。`blocked`、`not_run`、`not_checked` 和 `not_applicable` 都必须有原因。
 

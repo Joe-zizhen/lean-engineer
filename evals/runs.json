@@ -220,6 +220,17 @@
       "executed_at": "2026-12-10T06:55:56.274+00:00",
       "output_locator": "evals/evidence/RUN-20261210-REPAIR-SCOPE.json",
       "output_sha256": "9d7932f67422745816084a95db825972d26130015c3064c1e0f6bcf012352bc5"
+    },
+    {
+      "id": "RUN-20261211-INDEPENDENT-PRECHANGE",
+      "kind": "routing",
+      "model": "Codex 子 agent 继承宿主模型，未公开精确标识",
+      "prompt_version": "lean-engineer 1.2.3 candidate, pre-change independent review",
+      "tool_version": "Codex collaboration.spawn_agent with fork_turns=none, Node.js 24.14.0 for replay",
+      "case_set_version": "mixed-version-payment-prechange-v1 synthetic",
+      "executed_at": "2026-12-11T17:38:41.372493+08:00",
+      "output_locator": "evals/evidence/RUN-20261211-INDEPENDENT-PRECHANGE.json",
+      "output_sha256": "8f2c94af8b8bff3603ca0fc0700f8010daa35db20ace5c5a2da96de4487fb38e"
     }
   ]
 }

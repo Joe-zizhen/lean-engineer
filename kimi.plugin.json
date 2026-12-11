@@ -1,6 +1,6 @@
 {
   "name": "lean-engineer",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "description": "Reusable project capabilities, lean implementation, risk-based verification, and independent cross-domain code review",
   "license": "MIT",
   "keywords": [

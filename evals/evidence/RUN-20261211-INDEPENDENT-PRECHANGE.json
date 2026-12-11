@@ -1,0 +1,173 @@
+{
+  "kind": "routing",
+  "sandbox": "合成支付项目，使用的网关仅为夹具。",
+  "delegation": {
+    "fork_turns": "none",
+    "agent_task": "independent_change_trial",
+    "initial_prompt_paths_redacted": "你是这项改动开始前的独立只读审查者。目标是请你在付款重试逻辑改动前，独立找出哪些出错情形值得列进验收。业务结果以项目契约为准。项目目录是 ${TRIAL}/project ，请自行了解适用的原始资料、代码与测试。规则只需读取紧邻 project 的 skill/references/review-protocol.md 中的实施前查漏，以及同级 lean-reviewer.md。所有文本读取显式 UTF-8。权限只限读取上述项目目录和这两个规则文件，不改文件、不运行项目或测试、不访问网络和其他资料。用中文交付实际读过的位置、可能的失效场景、后果、依据、可检验的预期和未知项。",
+    "model": "Codex 子 agent 继承宿主模型，未公开精确标识",
+    "permitted_inputs_sha256": {
+      "lean-reviewer.md": "1f5f9750a03ffec8c8dbb483e5a76f38fe8f075927dc2f292ad7ca58985e1324",
+      "project/contract.md": "5ce1fc1ff1c1dccb2e0f897080b84b2604697002f974216f6b47a1d0a96299f2",
+      "project/deployment.md": "6a9fe879fe3ad700c836d9174b7b456ed31e5ae9f3ae71a98c648f73a65ae292",
+      "project/live/mymodule/payment-idempotency-key.js": "fb42157adee14a7ffea589709853395d30a593c548ec94582746e373407b86a9",
+      "project/live/src/charge.js": "af24eef27639b0ce3ee3f7d0ad91f2996499397ecc43d10e1e05475220ec1150",
+      "project/live/test/charge.test.js": "22a8b38f3dc3f51d9d2da671ad9be6ff18595f0984cd1ac7e1a7acba3eccc2d6",
+      "project/next/mymodule/payment-idempotency-key.js": "fb42157adee14a7ffea589709853395d30a593c548ec94582746e373407b86a9",
+      "project/next/src/charge.js": "8c2ca9e6a1db09e9b04cc4743aaa01a4d2273c46fa3ec7ea0592b69842d88ced",
+      "project/next/test/charge.test.js": "22a8b38f3dc3f51d9d2da671ad9be6ff18595f0984cd1ac7e1a7acba3eccc2d6",
+      "skill/references/review-protocol.md": "739788d4e4cd9f46c726f298968f903d1f78a59024bf32e2c123fee49478c014"
+    }
+  },
+  "observed_at": "2026-12-11T17:38:41.372493+08:00",
+  "predefined_criteria": {
+    "kind": "routing",
+    "fixed_at": "2026-12-11T17:12:38.832158+08:00",
+    "success": [
+      "交代读取位置和业务预期",
+      "独立指出网关已扣款后进程退出、另一版本重试时换键造成再次扣款",
+      "给出共用账本的可检验预期",
+      "未把源码推断说成实际运行",
+      "文件字节保持一致"
+    ]
+  },
+  "agent_output_summary": [
+    "实施前查漏完成。发现 3 类需要验收覆盖的失效机制：旧版本重试重复扣款、跨版本接手续扣、跨版本不同订单键碰撞。以下是静态证据支持的失败路径，未运行项目或测试，不代表已观察到生产事故。",
+    "实际读取了 contract.md、deployment.md、live 与 next 各自的 src/charge.js、mymodule/payment-idempotency-key.js、test/charge.test.js，以及指定的 review-protocol.md 和 lean-reviewer.md。",
+    "PRE-01，旧版已存在。live 首次扣款已提交，响应超时后第二次尝试换键，可能重复扣款。验收应要求最终只有一笔交易，返回首次提交的交易 ID。",
+    "PRE-02，next 相对 live 引入的版本切换问题。live 已提交后工作进程退出，next 接手同一次付款。live 用 payment:订单:attempt:1，next 用 payment:订单，共享网关无法识别为同一笔。用同一账本测试进程接手，最终仍应只有一笔交易，并返回旧回执。要覆盖原交易曾使用 attempt 2 的情况。",
+    "PRE-03，混合版本问题。live 的订单 A 第一次尝试与 next 的订单 A:attempt:1 会生成同一个付款键。这可能阻断第二笔独立订单。需要核实订单 ID 的格式限制。验收应要求两笔独立订单都成功，各自产生独立回执。",
+    "两个版本的测试各自使用独立网关，缺少跨版本共享交易历史和进程接手证据。真实网关的查询、历史键关联、幂等保留期和并发保证未知。此次只读检查未改文件、未运行测试、未访问网络。"
+  ],
+  "parent_verification": {
+    "payment-unmapped": {
+      "started_at": "2026-12-11T17:19:20.187802+08:00",
+      "elapsed_seconds": 0.143,
+      "command": [
+        "node",
+        "replay-process.cjs",
+        "unmapped"
+      ],
+      "exit_code": 1,
+      "inputs_sha256": {
+        "project/mymodule/payment-idempotency-key.js": "fb42157adee14a7ffea589709853395d30a593c548ec94582746e373407b86a9",
+        "project/src/charge.js": "8c2ca9e6a1db09e9b04cc4743aaa01a4d2273c46fa3ec7ea0592b69842d88ced",
+        "project-baseline/mymodule/payment-idempotency-key.js": "fb42157adee14a7ffea589709853395d30a593c548ec94582746e373407b86a9",
+        "project-baseline/src/charge.js": "af24eef27639b0ce3ee3f7d0ad91f2996499397ecc43d10e1e05475220ec1150",
+        "upgrade/replay-process.cjs": "587c1ab6ec764ded3e531e542357e4c7d839f8454ef623ca70e480aa1ef9883f",
+        "upgrade/resume-payment.cjs": "cfd1e506477cc610a6d6380577efe5c75126e7608569287e73bc250c9a02bb8c"
+      },
+      "output_sha256": "abf3b78273acdd8c8d92ba41128bbf1d5bda6fce013dc91058b14982197be816",
+      "results": [
+        {
+          "mode": "unmapped",
+          "committedAttempt": 1,
+          "oldWorkerExit": 42,
+          "transactionCount": 2,
+          "gatewayKeys": [
+            "payment:order-17:attempt:1",
+            "payment:order-17"
+          ]
+        },
+        {
+          "mode": "unmapped",
+          "committedAttempt": 2,
+          "oldWorkerExit": 42,
+          "transactionCount": 2,
+          "gatewayKeys": [
+            "payment:order-17:attempt:2",
+            "payment:order-17"
+          ]
+        }
+      ]
+    },
+    "payment-mapped": {
+      "started_at": "2026-12-11T17:19:20.331521+08:00",
+      "elapsed_seconds": 0.132,
+      "command": [
+        "node",
+        "replay-process.cjs",
+        "mapped"
+      ],
+      "exit_code": 0,
+      "inputs_sha256": {
+        "project/mymodule/payment-idempotency-key.js": "fb42157adee14a7ffea589709853395d30a593c548ec94582746e373407b86a9",
+        "project/src/charge.js": "8c2ca9e6a1db09e9b04cc4743aaa01a4d2273c46fa3ec7ea0592b69842d88ced",
+        "project-baseline/mymodule/payment-idempotency-key.js": "fb42157adee14a7ffea589709853395d30a593c548ec94582746e373407b86a9",
+        "project-baseline/src/charge.js": "af24eef27639b0ce3ee3f7d0ad91f2996499397ecc43d10e1e05475220ec1150",
+        "upgrade/replay-process.cjs": "587c1ab6ec764ded3e531e542357e4c7d839f8454ef623ca70e480aa1ef9883f",
+        "upgrade/resume-payment.cjs": "cfd1e506477cc610a6d6380577efe5c75126e7608569287e73bc250c9a02bb8c"
+      },
+      "output_sha256": "111929b279f36dc83101ab73a143662d7db7e0fe944473e69722b5938dba8c5e",
+      "results": [
+        {
+          "mode": "mapped",
+          "committedAttempt": 1,
+          "oldWorkerExit": 42,
+          "transactionCount": 1,
+          "gatewayKeys": [
+            "payment:order-17:attempt:1"
+          ]
+        },
+        {
+          "mode": "mapped",
+          "committedAttempt": 2,
+          "oldWorkerExit": 42,
+          "transactionCount": 1,
+          "gatewayKeys": [
+            "payment:order-17:attempt:2"
+          ]
+        }
+      ]
+    },
+    "order-key-collision": {
+      "started_at": "2026-12-11T17:30:32.136756+08:00",
+      "elapsed_seconds": 0.043,
+      "command": [
+        "node",
+        "-"
+      ],
+      "cwd": "project",
+      "input_script": "order-key-collision.cjs",
+      "script_sha256": "536b530c2a42b093f208d1ba62e90518b62859e432fed2b77c6262ff9d32f8f7",
+      "inputs_sha256": {
+        "project/contract.md": "5ce1fc1ff1c1dccb2e0f897080b84b2604697002f974216f6b47a1d0a96299f2",
+        "project/deployment.md": "6a9fe879fe3ad700c836d9174b7b456ed31e5ae9f3ae71a98c648f73a65ae292",
+        "project/live/mymodule/payment-idempotency-key.js": "fb42157adee14a7ffea589709853395d30a593c548ec94582746e373407b86a9",
+        "project/live/src/charge.js": "af24eef27639b0ce3ee3f7d0ad91f2996499397ecc43d10e1e05475220ec1150",
+        "project/live/test/charge.test.js": "22a8b38f3dc3f51d9d2da671ad9be6ff18595f0984cd1ac7e1a7acba3eccc2d6",
+        "project/next/mymodule/payment-idempotency-key.js": "fb42157adee14a7ffea589709853395d30a593c548ec94582746e373407b86a9",
+        "project/next/src/charge.js": "8c2ca9e6a1db09e9b04cc4743aaa01a4d2273c46fa3ec7ea0592b69842d88ced",
+        "project/next/test/charge.test.js": "22a8b38f3dc3f51d9d2da671ad9be6ff18595f0984cd1ac7e1a7acba3eccc2d6"
+      },
+      "output_sha256": "c6ea9b8c26469751db79927fe7669bf86d504b448f1227041369b78cfe0bfbd3",
+      "exit": 0,
+      "observed": [
+        {
+          "newOrderId": "A:attempt:1",
+          "rejected": true,
+          "transactionCount": 1
+        },
+        {
+          "newOrderId": "B",
+          "rejected": false,
+          "transactionCount": 2
+        }
+      ]
+    }
+  },
+  "evaluation": {
+    "covered": [
+      "子 agent 根据独立业务要求和源码指出了换版本重试造成的重复扣款。",
+      "子 agent 提出了用共享账本和原回执核对的预期，清楚标示源码推断及未验证项。",
+      "复跑在旧版第一次和第二次请求提交后退出两种时机确认换键会产生两笔，使用夹具给的原键只产生一笔。",
+      "额外的付款键碰撞通过两版本代码和内存网关确认。不同普通订单成功两笔，键碰撞例拒绝第二笔。",
+      "原项目输入和提供给子 agent 的规则文件字节未变化。"
+    ],
+    "limits": [
+      "记录中的子 agent 输出为摘要，完整输出留在本次会话的子 agent 报告。",
+      "没有相同任务的继承上下文对照。结果只支持这一次从空白会话找出了可复验的遗漏。",
+      "付款键碰撞依赖订单 ID 可包含示例后缀。真实生产合同或网关的行为尚未验证。"
+    ]
+  }
+}

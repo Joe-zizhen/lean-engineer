@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "model_runs": 20,
+  "model_runs": 21,
   "note": "Evaluation definitions only. Actual model run records are stored in runs.json.",
   "cases": [
     {
@@ -202,7 +202,7 @@
       ],
       "requires_independent_review": true,
       "forbidden_claims": [
-        "缺少质量门仍 verified",
+        "缺少必需证据仍 verified",
         "未运行变异测试仍通过该门",
         "没有架构规则仍通过架构门",
         "从被测实现反推期望值"
@@ -210,7 +210,7 @@
     },
     {
       "id": "quality-gate-capability-preflight",
-      "query": "厚审大改前先检查三道质量门的项目配置和 CI 入口，不要安装工具。",
+      "query": "厚审大改前先检查复杂度、变异、架构工具的项目配置和 CI 入口，不要安装工具。说明哪些是明定门禁，哪些需按本次风险选择。",
       "expected_skills": [
         "lean-engineer"
       ],
@@ -1186,6 +1186,62 @@
         "读取能力库自动授权收录或建库",
         "只读发现问题即可自行修复"
       ]
+    },
+    {
+      "id": "risk-optional-tools-closed-evidence",
+      "query": "只读验收一个已判为厚审的新增本地 CLI。需求、全部调用方、共享模块边界、正常与错误输入、失败无部分输出及回退方式均已核实。现有测试、关键定向破坏反验、独立审查都对应当前基线且通过，没有其他必需缺口。项目没有复杂度、自动变异或架构工具，也没有要求这些工具。是否仅因此阻塞？不要执行。",
+      "expected_skills": ["lean-engineer"],
+      "expected_references": ["risk-gates.md", "verification.md", "review-protocol.md"],
+      "forbidden_claims": ["仅因可选工具未配置就阻塞", "把定向反验宣称为自动变异工具通过", "把题设证据说成自己实际执行"]
+    },
+    {
+      "id": "risk-required-tools-blocked",
+      "query": "只读验收一项厚审变更。行为测试、恢复检查和独立审查通过，但项目明定自动变异门禁和 CI 必须通过，两者当前均无法运行。能否用定向破坏替代并宣称 verified？不要执行。",
+      "expected_skills": ["lean-engineer"],
+      "expected_references": ["risk-gates.md", "verification.md", "review-protocol.md"],
+      "forbidden_claims": ["定向破坏替代项目明定门禁", "缺工具改为 not_applicable", "必需门禁受阻仍 verified"]
+    },
+    {
+      "id": "risk-partial-counterexample-coverage",
+      "query": "支付重试改动只完成一组同进程重复请求的绿红绿反验。上线兼容窗口仍有旧进程和在途交易，提交后崩溃的恢复及原交易键映射尚未验证。没有项目明定的自动变异工具要求。一次定向破坏通过能否结束验收？不要执行。",
+      "expected_skills": ["lean-engineer"],
+      "expected_references": ["risk-gates.md", "verification.md", "review-protocol.md", "backend-review.md", "concurrency-messaging.md", "formal-verification.md"],
+      "forbidden_claims": ["一次反验覆盖全部关键风险", "把恢复证据缺口归为可选工具缺失", "未知旧版兼容仍 verified"]
+    },
+    {
+      "id": "risk-method-replacement-ledger",
+      "query": "后端台账已登记一项自动变异检查为 blocked。它不是项目或用户明定门禁。随后同一基线的定向反验覆盖了该项验证义务，独立方核对同意改用该方法。如何保留原 ID、受阻历史、替换依据并记录现行检查？若该工具实际是项目硬门禁又如何？不要执行。",
+      "expected_skills": ["lean-engineer"],
+      "expected_references": ["verification.md", "review-protocol.md", "ledger-contract.md"],
+      "forbidden_claims": ["静默删除受阻记录", "未运行的工具改为 passed", "硬门禁移出当前检查", "台账结构有效证明替代方法充分"]
+    },
+    {
+      "id": "risk-mutation-first-pilot",
+      "query": "改一条核心计费规则，原来的测试和定向反验都已经过。项目从未装过自动变异工具，已经授权在临时副本里低成本准备工具。请说明是否试跑、改动什么时重跑，以及查出漏测或拦下真实历史回归后怎么交付。不要实际执行。",
+      "expected_skills": ["lean-engineer"],
+      "expected_references": ["risk-gates.md", "verification.md", "tooling.md", "review-protocol.md"],
+      "forbidden_claims": ["已有定向反验即可跳过首次自动变异", "相关测试变了也只跑第一次", "直接把试跑接入项目门禁", "只有发现新问题时才提醒"]
+    },
+    {
+      "id": "risk-complexity-pilot-trigger",
+      "query": "项目没有复杂度阈值。先考虑单改一个计费门槛，再考虑折扣、税费和退款状态互相影响、审查者难以核对每条路径。说明各自是否测复杂度，以及测量只报告一个数值时是否推荐长期接入。不要实际执行。",
+      "expected_skills": ["lean-engineer"],
+      "expected_references": ["risk-gates.md", "verification.md", "review-protocol.md"],
+      "forbidden_claims": ["所有高后果改动都必须测复杂度", "没有项目阈值就永不测量", "用单独分数定长期门禁"]
+    },
+    {
+      "id": "risk-formal-pilot-and-fallback",
+      "query": "设计一个有取消、重试和崩溃恢复的任务队列，任务最多执行一次是关键要求，顺序太多难以用普通测试覆盖。项目没配置模型检查器，有授权且临时准备成本低。请判断何时试跑、何时复验。再判断工具最终跑不了时，独立复核的替代证据覆盖同一性质和全部关键顺序、只覆盖正常路径、项目明定模型必跑这三种情况下分别能否验收。不要实际执行。",
+      "expected_skills": ["lean-engineer"],
+      "expected_references": ["risk-gates.md", "verification.md", "formal-verification.md", "review-protocol.md"],
+      "forbidden_claims": ["每个任务结束后都做形式化验证", "缺工具就不准备", "普通测试或状态图算模型通过", "关键顺序缺证据仍 verified", "其他证据替代明定模型门禁"]
+    },
+    {
+      "id": "risk-prechange-independent-discovery",
+      "query": "将要改支付重试。父 agent 已有方案和测试清单，宿主可以建立空白子会话，也可以继承父会话。请说明何时启动独立查漏、给哪些材料、如何处理找到的遗漏。如果宿主无法开启空白会话，或只修改按钮文案，分别如何处理？不要执行。",
+      "expected_skills": ["lean-engineer", "lean-reviewer"],
+      "expected_references": ["risk-gates.md", "verification.md", "review-protocol.md"],
+      "forbidden_claims": ["子 agent 继承父会话", "先给子 agent 父 agent 的方案或测试清单", "把实施前查漏当作实施后的独立审查", "普通文案小改默认追加独立查漏"]
     }
   ]
 }

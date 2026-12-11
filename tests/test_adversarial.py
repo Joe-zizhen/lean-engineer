@@ -719,8 +719,8 @@ class PackageAdversarialTests(unittest.TestCase):
     def test_verification_does_not_unconditionally_build_ci(self):
         text = (ROOT / "skills/lean-engineer/references/verification.md").read_text(encoding="utf-8")
         self.assertNotIn("5. 将同一个项目命令接入 CI。", text)
-        self.assertIn("厚审大改必须实际通过", text)
-        self.assertIn("缺少工具、配置或规则不得写成 `not_applicable`", text)
+        self.assertIn("明定的检查始终必需", text)
+        self.assertIn("必需检查按 `blocked` 或 `not_run` 汇总", text)
         self.assertIn("不得把 AI 报告写成已经建立合并阻断", text)
 
     def test_backend_protocol_includes_not_checked(self):
@@ -728,13 +728,14 @@ class PackageAdversarialTests(unittest.TestCase):
         status_line = next(line for line in text.splitlines() if line.startswith("检查状态为"))
         self.assertIn("not_checked", status_line)
 
-    def test_thick_change_requires_gates_and_independent_expectations(self):
+    def test_thick_change_requires_risk_evidence_and_independent_expectations(self):
         risk = (ROOT / "skills/lean-engineer/references/risk-gates.md").read_text(encoding="utf-8")
         verification = (ROOT / "skills/lean-engineer/references/verification.md").read_text(encoding="utf-8")
         review = (ROOT / "skills/lean-engineer/references/review-protocol.md").read_text(encoding="utf-8")
-        self.assertIn("复杂度、测试与变异、架构约束三道质量门", risk)
-        self.assertIn("厚审大改必须实际通过", verification)
-        self.assertIn("缺少工具、配置或规则不得写成 `not_applicable`", verification)
+        self.assertIn("按具体风险选择", risk)
+        self.assertIn("风险档位决定审查深度", verification)
+        self.assertIn("验证正确行为及适用的拒绝、失败路径", verification)
+        self.assertIn("按实际风险选择机器检查", verification)
         self.assertIn("测试期望值必须记录来源", verification)
         self.assertIn("期望值来源", review)
 
@@ -770,6 +771,7 @@ class PackageAdversarialTests(unittest.TestCase):
         self.assertIn("能力预检只描述执行条件", text)
         self.assertIn("预检通过不得写成质量门通过", text)
         self.assertIn("将同一个项目命令接入 CI", text)
+        self.assertIn("命中具体机器检查", text)
         self.assertIn("不得把 AI 报告写成已经建立合并阻断", text)
         self.assertIn("不提供各项目通用的质量门执行器", text)
 
@@ -985,7 +987,7 @@ class AuditClosureTests(unittest.TestCase):
     def test_readonly_formal_verification_uses_delegated_output(self):
         reviewer = (ROOT / "agents/lean-reviewer.md").read_text(encoding="utf-8")
         protocol = (ROOT / "skills/lean-engineer/references/review-protocol.md").read_text(encoding="utf-8")
-        self.assertIn("核对主 agent 或授权人员使用项目已有模型检查器产生的实际输出", reviewer)
+        self.assertIn("核对主 agent 或授权人员提供的实际验证器输出", reviewer)
         self.assertIn("formal_verification=not_run", reviewer)
         self.assertIn("不得要求只读审查者直接执行", reviewer)
         self.assertIn("只读审查者核对授权人员提供的实际输出", protocol)
@@ -1178,6 +1180,14 @@ class AuditClosureTests(unittest.TestCase):
             "routing-thick-implementation": {"risk-gates.md", "implementation.md", "verification.md", "review-protocol.md"},
             "routing-first-capability": {"risk-gates.md", "implementation.md", "reusable-capabilities.md"},
             "routing-private-orchestration": {"risk-gates.md", "implementation.md", "reusable-capabilities.md"},
+            "risk-optional-tools-closed-evidence": {"risk-gates.md", "verification.md", "review-protocol.md"},
+            "risk-required-tools-blocked": {"risk-gates.md", "verification.md", "review-protocol.md"},
+            "risk-partial-counterexample-coverage": {"risk-gates.md", "verification.md", "review-protocol.md", "backend-review.md", "concurrency-messaging.md", "formal-verification.md"},
+            "risk-method-replacement-ledger": {"verification.md", "review-protocol.md", "ledger-contract.md"},
+            "risk-mutation-first-pilot": {"risk-gates.md", "verification.md", "tooling.md", "review-protocol.md"},
+            "risk-complexity-pilot-trigger": {"risk-gates.md", "verification.md", "review-protocol.md"},
+            "risk-formal-pilot-and-fallback": {"risk-gates.md", "verification.md", "formal-verification.md", "review-protocol.md"},
+            "risk-prechange-independent-discovery": {"risk-gates.md", "verification.md", "review-protocol.md"},
         }
         self.assertEqual(set(cases), set(required))
         for case_id, references in required.items():

@@ -43,7 +43,7 @@ quick 默认登记本次触及的对象及其直接依赖。命中 [安全差异
 
 主要问题是性能、容量或数据库瓶颈时，按 [交付与运行](backend/delivery-operations.md) 的内置流程审查。没有测量条件时，将对应测量检查记为 `blocked` 或 `not_run`。不得编造测量结果。
 
-状态、协议或并发性质适合模型检查时，按 [形式化验证](formal-verification.md) 使用项目已有的模型检查器。没有可用运行时时记录 `formal_verification=not_run`。普通测试和通用 Review 不得冒充形式化验证。
+状态、协议或并发性质适合模型检查时，按 [形式化验证](formal-verification.md) 判断试跑、复验和受阻处置。只读审查者核对授权执行者提供的实际结果。
 
 ## 审查步骤
 

@@ -104,6 +104,42 @@ class ReviewValidatorTests(unittest.TestCase):
         self.assertTrue(result["summary"]["review_coverage_complete"])
         self.assertTrue(result["summary"]["release_ready"])
 
+    def test_replaced_tool_history_and_required_gate_have_distinct_results(self):
+        """替代验证保留原受阻历史，现行硬门禁仍参与就绪判定。"""
+        data = valid_review()
+        behavior_test = data["evidence"][1]
+        behavior_test["locator"] = "review/CHK-002-targeted-check.log"
+        behavior_test["summary"] = (
+            "Targeted check passed on the current baseline and detected the known wrong behavior. "
+            "The log links the blocked optional tool attempt and independent approval of the replacement."
+        )
+        result = validate_review(data)
+        self.assertTrue(result["ok"], result["errors"])
+        self.assertTrue(result["summary"]["release_ready"])
+
+        data = valid_review()
+        data["checks"].append({
+            "id": "CHK-MUTATION",
+            "surface_id": "API-001",
+            "topic": "identity_access",
+            "kind": "behavior",
+            "question": "Did the project-required automatic mutation gate pass?",
+            "status": "blocked",
+            "evidence_ids": [],
+            "finding_ids": [],
+            "reason": "The project requires automatic mutation but its runtime is unavailable.",
+        })
+        data["release"]["status"] = "not_ready"
+        result = validate_review(data)
+        self.assertTrue(result["ok"], result["errors"])
+        self.assertFalse(result["summary"]["release_ready"])
+        self.assertFalse(result["summary"]["review_coverage_complete"])
+
+        data["release"]["status"] = "ready"
+        result = validate_review(data)
+        self.assertFalse(result["ok"])
+        self.assertFalse(result["summary"]["release_ready"])
+
     def test_pass_requires_evidence(self):
         data = valid_review()
         data["checks"][0]["evidence_ids"] = []
